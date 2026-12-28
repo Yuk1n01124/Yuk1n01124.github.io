@@ -456,6 +456,36 @@ button:focus-visible { outline: 2px solid rgba(255, 222, 176, .9); outline-offse
   0% { opacity: 0; transform: translateY(10px); }
   100% { opacity: 1; transform: translateY(0); }
 }
+
+/* 背景音乐按钮 */
+.music-btn {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + clamp(10px, 1.9cqh, 20px));
+  right: calc(env(safe-area-inset-right, 0px) + clamp(10px, 2.2cqw, 22px));
+  z-index: 30;
+  display: flex; align-items: center; justify-content: center;
+  width: clamp(34px, min(7.2cqw, 4.6cqh), 46px); height: clamp(34px, min(7.2cqw, 4.6cqh), 46px);
+  padding: 0; border-radius: 50%;
+  color: #ffe3f3;
+  background: rgba(20, 7, 31, .52);
+  border: 1px solid rgba(255, 214, 239, .36);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .18);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: color .25s ease, border-color .25s ease, background .25s ease, box-shadow .25s ease, opacity .25s ease, transform .2s ease;
+}
+.music-btn svg { width: 62%; height: 62%; overflow: visible; }
+.music-btn .music-off-line { opacity: 0; transition: opacity .25s ease; }
+.music-btn.off { color: rgba(255, 227, 243, .5); border-color: rgba(255, 214, 239, .2); background: rgba(20, 7, 31, .38); }
+.music-btn.off .music-off-line { opacity: 1; }
+.music-btn.playing { border-color: rgba(255, 214, 239, .58); color: #fff4fb; box-shadow: 0 6px 22px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .22), 0 0 24px rgba(255, 96, 174, .24); }
+.music-btn.playing::after { content: ''; position: absolute; inset: -1px; border-radius: 50%; border: 1px solid rgba(255, 168, 214, .5); animation: musicPulse 2.6s ease-out infinite; pointer-events: none; }
+.music-btn:active { transform: scale(.94); }
+.portrait .music-btn { top: calc(env(safe-area-inset-top, 0px) + clamp(12px, 1.9cqh, 24px)); right: calc(env(safe-area-inset-right, 0px) + clamp(12px, 3.4cqw, 20px)); }
+@keyframes musicPulse {
+  0% { transform: scale(.92); opacity: .65; }
+  70%, 100% { transform: scale(1.45); opacity: 0; }
+}
 </style>
 </head>
 <body>
@@ -463,6 +493,16 @@ button:focus-visible { outline: 2px solid rgba(255, 222, 176, .9); outline-offse
   <canvas id="scene" aria-hidden="true"></canvas>
   <div class="vignette" aria-hidden="true"></div>
   <div class="grain" aria-hidden="true"></div>
+
+  <!-- 背景音乐开关 -->
+  <button class="music-btn" id="musicBtn" type="button" aria-label="播放背景音乐" title="背景音乐：触碰不到的你">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9 17.2V6.4l9.4-2.1v10.5" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+      <ellipse cx="6.5" cy="17.7" rx="2.9" ry="2.25" fill="currentColor"/>
+      <ellipse cx="15.9" cy="15.6" rx="2.9" ry="2.25" fill="currentColor"/>
+      <path class="music-off-line" d="M3.2 3.2 20.8 20.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    </svg>
+  </button>
 
   <!-- 开篇：信封 -->
   <section class="layer intro-layer show" id="introLayer" aria-label="新年祝福信封">
@@ -2889,6 +2929,7 @@ const arcDot = document.getElementById('arcDot');
 const finalLayer = document.getElementById('finalLayer');
 const replayBtn = document.getElementById('replayBtn');
 const flashEl = document.getElementById('flash');
+const musicBtn = document.getElementById('musicBtn');
 
 /* ---------- 3D 星海穿梭视频（Blender 渲染，内嵌；加载失败回退 Canvas 版本） ---------- */
 const VIDEO_SRC = { land: 'https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/starflight_land.mp4', port: 'https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/starflight_port.mp4' };
@@ -2962,6 +3003,48 @@ function drawStageVideo() {
   const dw = vw * scale, dh = vh * scale;
   ctx.drawImage(stageVideo, (W - dw) * .5, (H - dh) * .5, dw, dh);
   return true;
+}
+
+/* ---------- 背景音乐：触碰不到的你（用户提供，从 58 秒起） ---------- */
+const AUDIO_SRC = 'https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/bgm.mp3';
+const bgm = new Audio();
+bgm.preload = 'auto';
+bgm.loop = true;
+bgm.volume = .8;
+bgm.src = AUDIO_SRC;
+let bgmEnabled = true;
+let bgmStarted = false;
+
+function syncMusicBtn() {
+  if (!musicBtn) return;
+  const playing = !bgm.paused && !bgm.ended;
+  musicBtn.classList.toggle('off', !bgmEnabled);
+  musicBtn.classList.toggle('playing', playing);
+  musicBtn.setAttribute('aria-label', !bgmEnabled ? '开启背景音乐' : playing ? '关闭背景音乐' : '播放背景音乐');
+}
+
+function startBgm(restart = false) {
+  if (!bgmEnabled) return;
+  if (restart) {
+    try { bgm.currentTime = 0; } catch (err) { /* ignore */ }
+  }
+  bgmStarted = true;
+  const p = bgm.play();
+  if (p && p.catch) p.catch(() => { syncMusicBtn(); });
+}
+
+function onMusicToggle(e) {
+  if (e) e.stopPropagation();
+  if (!bgmEnabled) {
+    bgmEnabled = true;
+    startBgm();
+  } else if (bgm.paused || bgm.ended) {
+    startBgm();
+  } else {
+    bgmEnabled = false;
+    try { bgm.pause(); } catch (err) { /* ignore */ }
+  }
+  syncMusicBtn();
 }
 
 const ST = {
@@ -3046,6 +3129,7 @@ function resetToIntro(now = performance.now(), silent = false) {
 function startIntro() {
   if (ST.stage !== 'intro' || ST.introStarted) return;
   ensureStageVideo();
+  if (bgmEnabled) startBgm();
   ST.introStarted = true;
   ST.introAt = performance.now();
   introLayer.classList.add('opening', 'leaving');
@@ -3194,6 +3278,7 @@ function onReplay(e) {
   if (e) e.stopPropagation();
   if (ST.stage !== 'final' || ST.finalTime < 2.1) return;
   resetToIntro(performance.now(), false);
+  if (bgmEnabled) startBgm(true);
 }
 
 function onKeyDown(e) {
@@ -3208,6 +3293,11 @@ function bindEvents() {
   introLayer.addEventListener('click', startIntro);
   canvas.addEventListener('pointerdown', onCanvasTap, { passive: true });
   replayBtn.addEventListener('click', onReplay);
+  if (musicBtn) musicBtn.addEventListener('click', onMusicToggle);
+  bgm.addEventListener('play', syncMusicBtn);
+  bgm.addEventListener('pause', syncMusicBtn);
+  bgm.addEventListener('ended', syncMusicBtn);
+  bgm.addEventListener('error', syncMusicBtn);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onResize);
   window.addEventListener('orientationchange', () => setTimeout(onResize, 180));
@@ -3411,14 +3501,18 @@ function init() {
   handleResize();
   ensureStageVideo();
   bindEvents();
+  syncMusicBtn();
   resetToIntro(performance.now(), true);
   window.__ny = {
     state: ST, jump, enterCountdown, enterCosmos, enterFinal, resetToIntro,
     startIntro, spawnBurst, launchRocket, spawnFinalFirework, clearFX,
-    FX, PETALS,
+    FX, PETALS, startBgm, onMusicToggle,
     get layout() { return LAYOUT; },
     get video() { return stageVideo; },
-    get videoFailed() { return stageVideoFailed; }
+    get videoFailed() { return stageVideoFailed; },
+    get music() { return bgm; },
+    get musicEnabled() { return bgmEnabled; },
+    get musicStarted() { return bgmStarted; }
   };
   initDebug();
   requestAnimationFrame(frame);
