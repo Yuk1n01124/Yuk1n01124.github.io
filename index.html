@@ -3503,7 +3503,7 @@ function drawDriftWords(finalTime, nowSec) {
 /* ============================================================
    11. 终章终幕：鎏金星环时钟 · 35mm 胶片墙 · 星光拼字
    ============================================================ */
-const FILM_PHOTOS = ["https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/photos/photo_01.jpg","https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/photos/photo_02.jpg","https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/photos/photo_03.jpg","https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/photos/photo_04.jpg","https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/photos/photo_05.jpg","https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/photos/photo_06.jpg","https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/photos/photo_07.jpg","https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/photos/photo_08.jpg","https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/photos/photo_09.jpg"];
+const FILM_PHOTOS = ["./photos/photo_01.jpg","./photos/photo_02.jpg","./photos/photo_03.jpg","./photos/photo_04.jpg","./photos/photo_05.jpg","./photos/photo_06.jpg","./photos/photo_07.jpg","./photos/photo_08.jpg","./photos/photo_09.jpg"];
 const FILM_META = [
   { date: '2026.09', title: '镜头里的你' },
   { date: '2026.10', title: '窗边光影' },
@@ -4796,7 +4796,7 @@ const flashEl = document.getElementById('flash');
 const musicBtn = document.getElementById('musicBtn');
 
 /* ---------- 3D 星海穿梭视频（Blender 渲染，内嵌；加载失败回退 Canvas 版本） ---------- */
-const VIDEO_SRC = { land: 'https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/starflight_land.mp4', port: 'https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/starflight_port.mp4' };
+const VIDEO_SRC = { land: './starflight_land.mp4', port: './starflight_port.mp4' };
 const stageVideo = document.createElement('video');
 stageVideo.muted = true;
 stageVideo.defaultMuted = true;
@@ -4870,7 +4870,7 @@ function drawStageVideo() {
 }
 
 /* ---------- 背景音乐：触碰不到的你（用户提供，从 58 秒起） ---------- */
-const AUDIO_SRC = 'https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/bgm.mp3';
+const AUDIO_SRC = './bgm.mp3';
 const bgm = new Audio();
 bgm.preload = 'auto';
 bgm.loop = true;
