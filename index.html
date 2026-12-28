@@ -2891,7 +2891,7 @@ const replayBtn = document.getElementById('replayBtn');
 const flashEl = document.getElementById('flash');
 
 /* ---------- 3D 星海穿梭视频（Blender 渲染，内嵌；加载失败回退 Canvas 版本） ---------- */
-const VIDEO_SRC = { land: 'starflight_land.mp4', port: 'starflight_port.mp4' };
+const VIDEO_SRC = { land: 'https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/starflight_land.mp4', port: 'https://cdn.jsdelivr.net/gh/Yuk1n01124/Yuk1n01124.github.io@main/starflight_port.mp4' };
 const stageVideo = document.createElement('video');
 stageVideo.muted = true;
 stageVideo.defaultMuted = true;
@@ -2907,14 +2907,20 @@ document.body.appendChild(stageVideo);
 let stageVideoMode = '';
 let stageVideoFailed = false;
 
+function applyStageVideoMode(mode) {
+  const src = VIDEO_SRC[mode];
+  stageVideoMode = mode;
+  // Cross-origin (CDN) videos need CORS before loading, otherwise drawing them to canvas taints it.
+  if (/^https?:/i.test(src)) stageVideo.crossOrigin = 'anonymous';
+  else stageVideo.removeAttribute('crossorigin');
+  stageVideo.src = src;
+  try { stageVideo.load(); } catch (err) { /* ignore */ }
+}
+
 function ensureStageVideo() {
   if (stageVideoFailed) return;
   const mode = LAYOUT.landscape ? 'land' : 'port';
-  if (stageVideoMode !== mode) {
-    stageVideoMode = mode;
-    stageVideo.src = VIDEO_SRC[mode];
-    try { stageVideo.load(); } catch (err) { /* ignore */ }
-  }
+  if (stageVideoMode !== mode) applyStageVideoMode(mode);
 }
 
 stageVideo.addEventListener('error', () => { stageVideoFailed = true; });
@@ -2934,9 +2940,7 @@ function playStageVideo(fromSec = 0) {
   const mode = LAYOUT.landscape ? 'land' : 'port';
   const from = clamp(fromSec, 0, COSMOS_DUR - .04);
   if (stageVideoMode !== mode) {
-    stageVideoMode = mode;
-    stageVideo.src = VIDEO_SRC[mode];
-    try { stageVideo.load(); } catch (err) { /* ignore */ }
+    applyStageVideoMode(mode);
     stageVideo.addEventListener('loadedmetadata', () => {
       if (ST.stage !== 'cosmos') return;
       beginStageVideoPlayback(clamp((performance.now() - ST.stageStart) / 1000, 0, COSMOS_DUR - .04));
