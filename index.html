@@ -4161,7 +4161,7 @@ function drawDriftWords(finalTime, nowSec) {
 /* ============================================================
    11. 终章终幕：鎏金星环时钟 · 35mm 胶片墙 · 星光拼字
    ============================================================ */
-const FILM_PHOTOS = ["./photos/photo_01.jpg","./photos/photo_02.jpg","./photos/photo_03.jpg","./photos/photo_04.jpg","./photos/photo_05.jpg","./photos/photo_06.jpg","./photos/photo_07.jpg","./photos/photo_08.jpg","./photos/photo_09.jpg"];
+const FILM_PHOTOS = ["./photos/photo_01.webp","./photos/photo_02.webp","./photos/photo_03.webp","./photos/photo_04.webp","./photos/photo_05.webp","./photos/photo_06.webp","./photos/photo_07.webp","./photos/photo_08.webp","./photos/photo_09.webp"];
 const FILM_META = [
   { date: '2026.09', title: '镜头里的你' },
   { date: '2026.10', title: '窗边光影' },
@@ -6169,14 +6169,14 @@ const flashEl = document.getElementById('flash');
 const musicBtn = document.getElementById('musicBtn');
 
 /* ---------- 终章背景视频：用户提供的流光星海，循环静音；加载失败自动回退星环自带背景 ---------- */
-const FINALBG_SRC = { land: './finalbg_land.mp4', port: './finalbg_port.mp4' };
+const FINALBG_SRC = { land: './finalbg_land.mp4?v=4', port: './finalbg_port.mp4?v=4' };
 const finalBg = document.createElement('video');
 finalBg.className = 'final-bg-video';
 finalBg.muted = true;
 finalBg.defaultMuted = true;
 finalBg.loop = true;
 finalBg.playsInline = true;
-finalBg.preload = 'auto';
+finalBg.preload = 'none';
 finalBg.setAttribute('muted', '');
 finalBg.setAttribute('playsinline', '');
 finalBg.setAttribute('webkit-playsinline', '');
@@ -6195,13 +6195,21 @@ function applyFinalBgMode(mode) {
   if (!src) { finalBgFailed = true; return; }
   finalBgMode = mode;
   finalBg.src = src;
-  try { finalBg.load(); } catch (err) { /* ignore */ }
 }
 
 function ensureFinalBg() {
   if (finalBgFailed) return;
   const mode = LAYOUT.landscape ? 'land' : 'port';
   if (finalBgMode !== mode) applyFinalBgMode(mode);
+}
+
+/* 开头先把带宽让给照片和音乐：等进入穿梭场景再开始下载终章视频（离终章还有 6 秒，足够缓冲）。 */
+function primeFinalBg() {
+  if (finalBgFailed) return;
+  ensureFinalBg();
+  if (finalBg.readyState === 0) {
+    try { finalBg.load(); } catch (err) { /* ignore */ }
+  }
 }
 
 function tryFinalBgPlay() {
@@ -6215,7 +6223,7 @@ function tryFinalBgPlay() {
 
 function startFinalBg() {
   if (finalBgFailed) return;
-  ensureFinalBg();
+  primeFinalBg();
   try { finalBg.currentTime = 0; } catch (err) { /* ignore */ }
   tryFinalBgPlay();
   // 某些移动浏览器在 seek 完成前会忽略 play()，补两次重试即可稳定起播
@@ -6244,7 +6252,7 @@ finalBg.addEventListener('loadeddata', () => {
 finalBg.addEventListener('contextmenu', (e) => e.preventDefault());
 
 /* ---------- 背景音乐：触碰不到的你（用户提供，1:58–2:50，淡入淡出） ---------- */
-const AUDIO_SRC = './bgm.mp3';
+const AUDIO_SRC = './bgm.mp3?v=4';
 const bgm = new Audio();
 bgm.preload = 'auto';
 bgm.loop = true;
@@ -6253,27 +6261,14 @@ bgm.setAttribute('playsinline', '');
 bgm.src = AUDIO_SRC;
 let bgmEnabled = true;
 let bgmStarted = false;
-let bgmBlobUrl = '';
 let bgmWarmTried = false;
 
-/* 网页版的 bgm.mp3 是外链：页面一打开就主动拉取成 Blob，避免手机点信封后才开始下载声音。 */
+/* 直接使用原生 preload：浏览器会边下载边缓存，点开后立刻可播；
+   不再用 fetch→Blob 二次下载，避免和照片加载抢带宽（网页版尤其明显）。 */
 function warmBgmSource() {
   if (bgmWarmTried) return;
   bgmWarmTried = true;
-  if (/^data:/i.test(AUDIO_SRC)) {
-    try { bgm.load(); } catch (err) { /* ignore */ }
-    return;
-  }
-  if (typeof fetch !== 'function' || typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) return;
-  fetch(AUDIO_SRC, { cache: 'force-cache' }).then((res) => {
-    if (!res || !res.ok) throw new Error('audio fetch failed');
-    return res.blob();
-  }).then((blob) => {
-    if (!blob || bgmStarted) return;
-    bgmBlobUrl = URL.createObjectURL(blob);
-    bgm.src = bgmBlobUrl;
-    bgm.load();
-  }).catch(() => { /* 回退到直接流式播放 AUDIO_SRC */ });
+  try { bgm.load(); } catch (err) { /* ignore */ }
 }
 
 function syncMusicBtn() {
@@ -6489,7 +6484,7 @@ function enterCosmos(now = performance.now()) {
   clearFX();
   PETALS.on = false;
   PETALS.list.length = 0;
-  ensureFinalBg();
+  primeFinalBg();
   if (typeof glWarm === 'function') glWarm();
   flashOverlay(.82, 950);
 }
@@ -6692,7 +6687,8 @@ function onResize() {
 /* 由 00_core.js 的 handleResize() 调用 */
 function layoutChanged() {
   COS.rimKey = '';
-  ensureFinalBg();
+  if (ST.stage === 'cosmos' || ST.stage === 'final') primeFinalBg();
+  else ensureFinalBg();
   if (PETALS.on) initPetals(40);
   relayoutExtras();
 }
