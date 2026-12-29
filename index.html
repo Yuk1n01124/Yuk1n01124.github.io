@@ -4740,6 +4740,7 @@ const AstroScene = {
       const tx = M[0] * (-sa) + M[1] * ca;
       const ty = M[3] * (-sa) + M[4] * ca;
       const tz = M[6] * (-sa) + M[7] * ca;
+      // 坐标轴为右手系：正面朝镜头时 viewer 右侧 = -切线方向；背面朝镜头时相反
       const dir = facing ? -1 : 1;
       const cs = .84 + .16 * rev;
       const hw = mw * .5 * cs, hh = mh * .5 * cs;
@@ -4752,10 +4753,10 @@ const AstroScene = {
         return { x: cx + wx * s, y: cy + wy * s };
       };
       const quad = {
-        tl: proj(wx0 - uxx, wy0 - uyy, wz0 - uzz),
-        tr: proj(wx1 - uxx, wy1 - uyy, wz1 - uzz),
-        br: proj(wx1 + uxx, wy1 + uyy, wz1 + uzz),
-        bl: proj(wx0 + uxx, wy0 + uyy, wz0 + uzz)
+        tl: proj(wx0 + uxx, wy0 + uyy, wz0 + uzz),
+        tr: proj(wx1 + uxx, wy1 + uyy, wz1 + uzz),
+        br: proj(wx1 - uxx, wy1 - uyy, wz1 - uzz),
+        bl: proj(wx0 - uxx, wy0 - uyy, wz0 - uzz)
       };
       items.push({ i, rev, cwz, facing, quad, img: facing ? c : (backs && backs[i]) });
     }
