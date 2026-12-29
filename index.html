@@ -5242,7 +5242,7 @@ stageVideo.playsInline = true;
 stageVideo.setAttribute('muted', '');
 stageVideo.setAttribute('playsinline', '');
 stageVideo.setAttribute('webkit-playsinline', '');
-stageVideo.setAttribute('preload', 'auto');
+stageVideo.setAttribute('preload', 'none');
 stageVideo.setAttribute('aria-hidden', 'true');
 stageVideo.style.cssText = 'position:fixed;left:-8px;top:-8px;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1;';
 document.body.appendChild(stageVideo);
@@ -5310,7 +5310,7 @@ function drawStageVideo() {
 /* ---------- 背景音乐：触碰不到的你（用户提供，从 58 秒起） ---------- */
 const AUDIO_SRC = './bgm.mp3';
 const bgm = new Audio();
-bgm.preload = 'auto';
+bgm.preload = 'none';
 bgm.loop = true;
 bgm.volume = .8;
 bgm.src = AUDIO_SRC;
