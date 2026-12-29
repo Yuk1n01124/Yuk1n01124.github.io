@@ -6246,12 +6246,35 @@ finalBg.addEventListener('contextmenu', (e) => e.preventDefault());
 /* ---------- 背景音乐：触碰不到的你（用户提供，1:58–2:50，淡入淡出） ---------- */
 const AUDIO_SRC = './bgm.mp3';
 const bgm = new Audio();
-bgm.preload = 'none';
+bgm.preload = 'auto';
 bgm.loop = true;
 bgm.volume = .8;
+bgm.setAttribute('playsinline', '');
 bgm.src = AUDIO_SRC;
 let bgmEnabled = true;
 let bgmStarted = false;
+let bgmBlobUrl = '';
+let bgmWarmTried = false;
+
+/* 网页版的 bgm.mp3 是外链：页面一打开就主动拉取成 Blob，避免手机点信封后才开始下载声音。 */
+function warmBgmSource() {
+  if (bgmWarmTried) return;
+  bgmWarmTried = true;
+  if (/^data:/i.test(AUDIO_SRC)) {
+    try { bgm.load(); } catch (err) { /* ignore */ }
+    return;
+  }
+  if (typeof fetch !== 'function' || typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) return;
+  fetch(AUDIO_SRC, { cache: 'force-cache' }).then((res) => {
+    if (!res || !res.ok) throw new Error('audio fetch failed');
+    return res.blob();
+  }).then((blob) => {
+    if (!blob || bgmStarted) return;
+    bgmBlobUrl = URL.createObjectURL(blob);
+    bgm.src = bgmBlobUrl;
+    bgm.load();
+  }).catch(() => { /* 回退到直接流式播放 AUDIO_SRC */ });
+}
 
 function syncMusicBtn() {
   if (!musicBtn) return;
@@ -6267,8 +6290,26 @@ function startBgm(restart = false) {
     try { bgm.currentTime = 0; } catch (err) { /* ignore */ }
   }
   bgmStarted = true;
-  const p = bgm.play();
-  if (p && p.catch) p.catch(() => { syncMusicBtn(); });
+  try {
+    const p = bgm.play();
+    if (p && p.catch) p.catch(() => { syncMusicBtn(); });
+  } catch (err) {
+    syncMusicBtn();
+  }
+}
+
+/* 手机浏览器要求用户手势后才能播放音频：第一次触摸/点击/按键就尝试起播，别等 click 冒泡完。 */
+function onBgmUnlock(e) {
+  if (!bgmEnabled) return;
+  const t = e && e.target;
+  if (t && t.closest && t.closest('#musicBtn')) return;
+  if (!bgmStarted || bgm.paused) startBgm();
+}
+
+function armBgmUnlock() {
+  ['pointerdown', 'touchstart', 'touchend', 'click', 'keydown'].forEach((ev) => {
+    window.addEventListener(ev, onBgmUnlock, { capture: true, passive: ev !== 'keydown' });
+  });
 }
 
 function onMusicToggle(e) {
@@ -6625,6 +6666,15 @@ function bindEvents() {
   bgm.addEventListener('pause', syncMusicBtn);
   bgm.addEventListener('ended', syncMusicBtn);
   bgm.addEventListener('error', syncMusicBtn);
+  bgm.addEventListener('loadeddata', () => {
+    if (bgmEnabled && bgmStarted && bgm.paused) startBgm();
+  });
+  bgm.addEventListener('canplay', () => {
+    if (bgmEnabled && bgmStarted && bgm.paused) startBgm();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && bgmEnabled && bgmStarted && bgm.paused) startBgm();
+  });
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('resize', onResize);
   window.addEventListener('orientationchange', () => setTimeout(onResize, 180));
@@ -6824,6 +6874,8 @@ function init() {
   handleResize();
   ensureFinalBg();
   bindEvents();
+  armBgmUnlock();
+  warmBgmSource();
   initExtras();
   syncMusicBtn();
   resetToIntro(performance.now(), true);
