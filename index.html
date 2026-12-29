@@ -1006,6 +1006,27 @@ button:focus-visible { outline: 2px solid rgba(255, 222, 176, .9); outline-offse
 /* --- zoom close sits top-left so the fixed music button never covers it --- */
 .reel-zoom-close { left: clamp(14px, 2.6cqw, 24px); right: auto; z-index: 14; }
 .portrait .reel-zoom-close { left: clamp(12px, 3.4cqw, 18px); right: auto; }
+
+/* ---------- 终章背景视频（用户提供的流光星海） ---------- */
+.final-bg-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: #02010a;
+  filter: saturate(1.02) brightness(.56) contrast(1.1);
+  transition: opacity .6s ease;
+  transform: translateZ(0);
+}
+.final-bg-video.on { opacity: .92; }
+@media (prefers-reduced-motion: reduce) {
+  .final-bg-video { transition: none; }
+}
 </style>
 </head>
 <body>
@@ -2571,6 +2592,643 @@ function drawCosmos(t, dur) {
 
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
+}
+
+/* ===== 22_gl.js ===== */
+/* ============================================================
+   22_gl.js — WebGL 星海 / 星环粒子 / 粒子穿梭
+   所有 GL 结果合成到主 2D canvas；不支持 WebGL 时自动回退现有 2D 实现。
+   ============================================================ */
+const GLX = {
+  canvas: null, gl: null, failed: false, ready: false,
+  dpr: 1, key: '',
+  warp: null, sea: null, rings: null,
+  finaleKey: '', warpTried: false,
+  bloomA: null, bloomB: null
+};
+
+const GL_FRAG_STAR = `
+precision mediump float;
+varying vec3 vColor;
+varying float vAlpha;
+void main() {
+  vec2 p = gl_PointCoord - vec2(0.5);
+  float r = length(p) * 2.0;
+  if (r > 1.0) discard;
+  float halo = pow(max(0.0, 1.0 - r), 2.1);
+  float core = smoothstep(0.46, 0.0, r);
+  float a = (halo * 0.80 + core * 0.62) * vAlpha;
+  vec3 col = vColor + vec3(0.36) * core;
+  gl_FragColor = vec4(col * a, a);
+}`;
+
+const GL_WARP_VS = `
+attribute vec3 aPos;
+attribute vec3 aCol;
+attribute vec4 aParam;
+uniform vec2 uRes;
+uniform vec2 uCenter;
+uniform float uTravel, uLen, uTime, uFocal, uDpr, uAlpha, uZShift;
+varying vec3 vColor;
+varying float vAlpha;
+void main() {
+  float z = mod(aPos.z - uTravel - uZShift, uLen) + 0.34;
+  vec2 sp = aPos.xy * (uFocal / z);
+  vec2 css = uCenter + sp;
+  gl_Position = vec4(css.x / uRes.x * 2.0 - 1.0, 1.0 - css.y / uRes.y * 2.0, 0.0, 1.0);
+  float tw = 0.70 + 0.30 * sin(uTime * aParam.w + aPos.x * 2.1 + aPos.y * 1.4);
+  float nearFade = smoothstep(0.34, 2.4, z);
+  float farFade = 1.0 - smoothstep(uLen * 0.80, uLen, z);
+  float size = aParam.x * (uFocal / z) * uDpr * (0.85 + 0.15 * tw);
+  gl_PointSize = clamp(size, 1.0, 42.0 * uDpr);
+  float nearDim = mix(0.20, 1.0, smoothstep(0.34, 3.2, z));
+  vAlpha = aParam.y * tw * nearFade * farFade * nearDim * uAlpha;
+  vColor = aCol;
+}`;
+
+/* 穿梭星轨：把同一颗星在更远 z 的投影连成光线，形成高速拉丝 */
+const GL_LINE_FS = `
+precision mediump float;
+varying vec4 vCol;
+void main() {
+  gl_FragColor = vec4(vCol.rgb * vCol.a, vCol.a);
+}`;
+
+const GL_WARP_LINE_VS = `
+attribute vec3 aPos;
+attribute vec4 aCol;
+uniform vec2 uRes;
+uniform vec2 uCenter;
+uniform float uTravel, uLen, uTime, uFocal, uDpr, uAlpha, uStretch;
+varying vec4 vCol;
+void main() {
+  float z0 = mod(aPos.z - uTravel, uLen) + 0.34;
+  float zT = min(z0 + uStretch, uLen);
+  // 用 alpha 的符号编码头/尾（负值 = 尾端），避免额外属性槽
+  float z = aCol.a < 0.0 ? zT : z0;
+  vec2 sp = aPos.xy * (uFocal / max(0.34, z));
+  vec2 css = uCenter + sp;
+  gl_Position = vec4(css.x / uRes.x * 2.0 - 1.0, 1.0 - css.y / uRes.y * 2.0, 0.0, 1.0);
+  float tw = 0.72 + 0.28 * sin(uTime * 2.6 + aPos.x * 2.1 + aPos.y * 1.4);
+  float nearFade = smoothstep(0.34, 1.9, z0);
+  float farFade = 1.0 - smoothstep(uLen * 0.84, uLen, z0);
+  float wrapFade = 1.0 - smoothstep(uLen - uStretch * 1.25, uLen - uStretch * 0.15, z0);
+  vCol = vec4(aCol.rgb, abs(aCol.a) * uAlpha * tw * nearFade * farFade * wrapFade);
+}`;
+
+const GL_SEA_VS = `
+attribute vec3 aPos;
+attribute vec3 aCol;
+attribute vec4 aParam;
+uniform vec2 uRes;
+uniform vec2 uCenter;
+uniform float uDpr, uTime, uAlpha, uR, uGrow, uRoll;
+varying vec3 vColor;
+varying float vAlpha;
+void main() {
+  float ca = cos(uRoll), sa = sin(uRoll);
+  vec3 p = aPos;
+  p.xy = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+  vec2 off = vec2(p.x, p.y * 0.62 + p.z * 0.42) * uR * uGrow;
+  vec2 css = uCenter + off;
+  gl_Position = vec4(css.x / uRes.x * 2.0 - 1.0, 1.0 - css.y / uRes.y * 2.0, 0.0, 1.0);
+  float depth = clamp(0.62 + p.z * 0.20, 0.42, 1.05);
+  float tw = 0.68 + 0.32 * sin(uTime * aParam.z + aParam.w);
+  gl_PointSize = clamp(aParam.x * uDpr * (0.72 + 0.40 * depth) * (0.82 + 0.26 * tw), 1.0, 30.0 * uDpr);
+  vAlpha = aParam.y * uAlpha * depth * tw;
+  vColor = aCol;
+}`;
+
+const GL_RING_VS = `
+attribute vec3 aLocal;
+attribute vec4 aOrbit;
+attribute vec2 aStyle;
+attribute vec3 aColor;
+uniform mat3 uM0, uM1, uM2, uM3, uM4, uM5;
+uniform vec3 uWa, uWb;
+uniform vec2 uRes, uCenter;
+uniform float uTime, uR, uCamD, uDpr, uAlpha, uGrow;
+varying vec3 vColor;
+varying float vAlpha;
+void main() {
+  float w;
+  mat3 M;
+  if (aOrbit.x < 0.5) { M = uM0; w = uWa.x; }
+  else if (aOrbit.x < 1.5) { M = uM1; w = uWa.y; }
+  else if (aOrbit.x < 2.5) { M = uM2; w = uWa.z; }
+  else if (aOrbit.x < 3.5) { M = uM3; w = uWb.x; }
+  else if (aOrbit.x < 4.5) { M = uM4; w = uWb.y; }
+  else { M = uM5; w = uWb.z; }
+  float ang = aLocal.z + w * uTime * aOrbit.w;
+  vec3 lp = vec3(cos(ang) * aLocal.x, sin(ang) * aLocal.x, aLocal.y);
+  vec3 wp = M * lp;
+  float s = uCamD / (uCamD - wp.z);
+  vec2 css = uCenter + wp.xy * s;
+  gl_Position = vec4(css.x / uRes.x * 2.0 - 1.0, 1.0 - css.y / uRes.y * 2.0, 0.0, 1.0);
+  float tw = 0.62 + 0.38 * sin(uTime * aStyle.x + aStyle.y);
+  float df = clamp(0.5 + (wp.z / (uR * 1.5)) * 0.5 + 0.5, 0.35, 1.0);
+  gl_PointSize = clamp(aOrbit.y * uR * s * uDpr * (0.82 + 0.34 * tw) * uGrow, 1.0, 56.0 * uDpr);
+  vAlpha = aOrbit.z * uAlpha * tw * df;
+  vColor = aColor;
+}`;
+
+function glxBoot() {
+  if (GLX.gl && !GLX.failed) return GLX.gl;
+  if (GLX.failed) return null;
+  try {
+    const c = document.createElement('canvas');
+    const opts = { alpha: true, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' };
+    const gl = c.getContext('webgl', opts) || c.getContext('experimental-webgl', opts);
+    if (!gl) throw new Error('WebGL not available');
+    GLX.canvas = c;
+    GLX.gl = gl;
+    GLX.ready = true;
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.clearColor(0, 0, 0, 0);
+    c.addEventListener('webglcontextlost', (e) => {
+      try { e.preventDefault(); } catch (err) { /* ignore */ }
+      GLX.failed = true;
+      GLX.ready = false;
+      GLX.warp = null; GLX.sea = null; GLX.rings = null;
+      GLX.finaleKey = '';
+    }, false);
+    return gl;
+  } catch (err) {
+    GLX.failed = true;
+    GLX.ready = false;
+    return null;
+  }
+}
+
+function glxSize(gl) {
+  const dpr = clamp(DPR, 1, W < 720 ? 1.5 : 2);
+  const gw = Math.max(1, Math.round(W * dpr));
+  const gh = Math.max(1, Math.round(H * dpr));
+  if (GLX.canvas.width !== gw || GLX.canvas.height !== gh) {
+    GLX.canvas.width = gw;
+    GLX.canvas.height = gh;
+  }
+  GLX.dpr = dpr;
+  GLX.key = W + 'x' + H + '@' + DPR;
+  gl.viewport(0, 0, gw, gh);
+}
+
+function glxProgram(vsSrc, fsSrc, attrs) {
+  const gl = GLX.gl;
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  gl.shaderSource(vs, vsSrc);
+  gl.compileShader(vs);
+  if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) throw new Error('vertex shader error: ' + (gl.getShaderInfoLog(vs) || ''));
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(fs, fsSrc);
+  gl.compileShader(fs);
+  if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) throw new Error('fragment shader error: ' + (gl.getShaderInfoLog(fs) || ''));
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  for (let i = 0; i < attrs.length; i++) gl.bindAttribLocation(prog, i, attrs[i]);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('program link error: ' + (gl.getProgramInfoLog(prog) || ''));
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  return { prog, loc: {} };
+}
+
+function glxLoc(p, name) {
+  if (!(name in p.loc)) p.loc[name] = GLX.gl.getUniformLocation(p.prog, name);
+  return p.loc[name];
+}
+
+function glxBuf(gl, arr) {
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+  return buf;
+}
+
+function glxComposite() {
+  const gw = GLX.canvas.width, gh = GLX.canvas.height;
+  const aw = Math.max(1, Math.round(gw / 4)), ah = Math.max(1, Math.round(gh / 4));
+  const bw = Math.max(1, Math.round(gw / 15)), bh = Math.max(1, Math.round(gh / 15));
+  if (!GLX.bloomA) GLX.bloomA = document.createElement('canvas');
+  if (!GLX.bloomB) GLX.bloomB = document.createElement('canvas');
+  const bc = GLX.bloomA, cc = GLX.bloomB;
+  if (bc.width !== aw || bc.height !== ah) { bc.width = aw; bc.height = ah; }
+  if (cc.width !== bw || cc.height !== bh) { cc.width = bw; cc.height = bh; }
+  const bx = bc.getContext('2d'), cx2 = cc.getContext('2d');
+  if (!bx || !cx2) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(GLX.canvas, 0, 0, W, H);
+    ctx.restore();
+    return;
+  }
+  bx.clearRect(0, 0, aw, ah);
+  bx.drawImage(GLX.canvas, 0, 0, aw, ah);
+  cx2.clearRect(0, 0, bw, bh);
+  cx2.drawImage(bc, 0, 0, bw, bh);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 1;
+  ctx.drawImage(GLX.canvas, 0, 0, W, H);
+  ctx.globalAlpha = 0.62;
+  ctx.drawImage(bc, 0, 0, W, H);
+  ctx.globalAlpha = 0.46;
+  ctx.drawImage(cc, 0, 0, W, H);
+  ctx.restore();
+}
+
+/* 生成穿梭粒子数据（固定种子，保证每次观感一致） */
+function glxBuildWarp(gl) {
+  if (GLX.warp) return true;
+  const N = Math.round(10800 * clamp(Q + 0.35, 0.72, 1.25));
+  const data = new Float32Array(N * 10);
+  const Rg = mulberry32(20270101);
+  const colSets = [
+    ['#ffffff', '#fff5e6', '#eef3ff'],
+    ['#ffe08a', '#ffd36b', '#fff0c2'],
+    ['#8fd3ff', '#b8e6ff', '#6fb7ff'],
+    ['#ffd0e6', '#ff9fd2', '#ffe6f3'],
+    ['#ccb8ff', '#a99bff', '#e6dcff']
+  ];
+  const colW = [0.40, 0.29, 0.22, 0.05, 0.04];
+  let o = 0;
+  for (let i = 0; i < N; i++) {
+    const cls = Rg();
+    let size;
+    if (cls < 0.57) size = 0.010 + Math.pow(Rg(), 1.5) * 0.024;
+    else if (cls < 0.83) size = 0.022 + Math.pow(Rg(), 1.5) * 0.042;
+    else if (cls < 0.96) size = 0.058 + Math.pow(Rg(), 1.7) * 0.085;
+    else size = 0.135 + Math.pow(Rg(), 1.8) * 0.185;
+    const rr = 0.70 + Math.pow(Rg(), 0.72) * 15.2;
+    let ang;
+    if (Rg() < 0.36) {
+      const arm = Math.floor(Rg() * 5);
+      ang = arm * TAU / 5 + rr * 0.44 + (Rg() + Rg() + Rg() - 1.5) * 0.52;
+    } else ang = Rg() * TAU;
+    const x = Math.cos(ang) * rr;
+    const y = Math.sin(ang) * rr;
+    const z0 = Rg() * 52;
+    let w = Rg(), ci = 0;
+    for (let k = 0; k < colW.length; k++) { if (w < colW[k]) { ci = k; break; } w -= colW[k]; }
+    const c = hexToRgb(pickR(Rg, colSets[ci]));
+    const alpha = cls >= 0.96 ? 0.30 + Rg() * 0.28 : 0.38 + Rg() * 0.52;
+    const tw = 1.1 + Rg() * 3.2;
+    data[o++] = x; data[o++] = y; data[o++] = z0;
+    data[o++] = c[0] / 255; data[o++] = c[1] / 255; data[o++] = c[2] / 255;
+    data[o++] = size; data[o++] = alpha; data[o++] = 0; data[o++] = tw;
+  }
+  const prog = glxProgram(GL_WARP_VS, GL_FRAG_STAR, ['aPos', 'aCol', 'aParam']);
+  /* 星轨线段：从星点数据中选一部分亮度较高/距离适中的星形成长尾 */
+  const Rl = mulberry32(20270102);
+  const lineRows = [];
+  for (let i = 0; i < N; i++) {
+    const b = i * 10;
+    const sz = data[b + 6], rr = Math.hypot(data[b], data[b + 1]);
+    if (rr > 12.6) continue;
+    if (Rl() > (sz > 0.05 ? 0.86 : 0.40)) continue;
+    if (Rl() < 0.10) continue;
+    const la = Math.min(0.95, (0.34 + Rl() * 0.5) * (sz > 0.05 ? 1.0 : 0.82));
+    lineRows.push(
+      data[b], data[b + 1], data[b + 2], data[b + 3], data[b + 4], data[b + 5], la,
+      data[b], data[b + 1], data[b + 2], data[b + 3], data[b + 4], data[b + 5], -la
+    );
+  }
+  const lineData = new Float32Array(lineRows);
+  const lineProg = glxProgram(GL_WARP_LINE_VS, GL_LINE_FS, ['aPos', 'aCol']);
+  GLX.warp = {
+    prog, buf: glxBuf(gl, data), count: N,
+    lineProg, lineBuf: glxBuf(gl, lineData), lineCount: lineData.length / 7
+  };
+  return true;
+}
+
+/* 终章星海 + 星环粒子数据 */
+function glFinaleBuild() {
+  try {
+    const gl = glxBoot();
+    if (!gl) return false;
+    if (typeof ASTRO === 'undefined' || !ASTRO || !ASTRO.orbits || !ASTRO.R) return false;
+    const key = W + 'x' + H + '@' + DPR + '@' + ASTRO.R.toFixed(1) + '@' + ASTRO.orbits.length;
+    if (GLX.finaleKey === key && GLX.sea && GLX.rings) return true;
+    glxSize(gl);
+
+    /* ---- 星海 ---- */
+    const Rg = mulberry32(20270902);
+    const seaN = Math.round(19000 * clamp(Q + 0.35, 0.70, 1.18));
+    const seaData = new Float32Array(seaN * 10);
+    const seaCols = [
+      ['#ffe08a', '#ffd36b', '#fff0c2', '#ffe9b8', '#d9b04a'],
+      ['#8fd3ff', '#b8e6ff', '#6fb7ff', '#aad9ff', '#5e9cff'],
+      ['#ffffff', '#eef2ff', '#f8f6ff'],
+      ['#ffd0e6', '#ffb8d9', '#ffe6f3']
+    ];
+    const seaW = [0.44, 0.34, 0.15, 0.07];
+    let so = 0;
+    for (let i = 0; i < seaN; i++) {
+      let x, y, z, alphaMul = 1;
+      const halo = Rg() < 0.24;
+      if (halo) {
+        const rr = 1.05 + Math.pow(Rg(), 0.72) * 1.62;
+        const ang = Rg() * TAU;
+        x = Math.cos(ang) * rr;
+        y = Math.sin(ang) * rr;
+        z = (Rg() - 0.5) * 0.55;
+        alphaMul = 0.62;
+      } else {
+        const rr = 0.20 + Math.pow(Rg(), 0.80) * 2.04;
+        let ang = Rg() * TAU;
+        if (Rg() < 0.54) {
+          const arm = Math.floor(Rg() * 4);
+          ang = arm * TAU / 4 + Math.log(rr + 0.25) * 2.05 + astroGauss(Rg) * 0.36;
+        }
+        x = Math.cos(ang) * rr;
+        y = Math.sin(ang) * rr;
+        z = (Rg() - 0.5) * 0.55 * clamp(1.15 - rr * 0.16, 0.35, 1);
+      }
+      const szCls = Rg();
+      let size;
+      if (szCls < 0.75) size = 0.92 + Math.pow(Rg(), 1.2) * 1.75;
+      else if (szCls < 0.93) size = 2.1 + Math.pow(Rg(), 1.4) * 2.5;
+      else size = 4.0 + Math.pow(Rg(), 1.5) * 4.8;
+      const alpha = (0.26 + Rg() * 0.60) * alphaMul;
+      const tw = 0.55 + Rg() * 1.85;
+      const ph = Rg() * TAU;
+      let w = Rg(), ci = 0;
+      for (let k = 0; k < seaW.length; k++) { if (w < seaW[k]) { ci = k; break; } w -= seaW[k]; }
+      const c = hexToRgb(pickR(Rg, seaCols[ci]));
+      seaData[so++] = x; seaData[so++] = y; seaData[so++] = z;
+      seaData[so++] = c[0] / 255; seaData[so++] = c[1] / 255; seaData[so++] = c[2] / 255;
+      seaData[so++] = size; seaData[so++] = alpha; seaData[so++] = tw; seaData[so++] = ph;
+    }
+    const seaProg = glxProgram(GL_SEA_VS, GL_FRAG_STAR, ['aPos', 'aCol', 'aParam']);
+    GLX.sea = { prog: seaProg, buf: glxBuf(gl, seaData), count: seaN };
+
+    /* ---- 6 条轨道粒子环（加密成星海级粒子云） ---- */
+    const R = ASTRO.R;
+    const countK = clamp(Q * 0.92 + 0.24, 0.70, 1.15) * (ASTRO.land ? 1 : 0.92);
+    const rows = [];
+    const nMax = Math.min(ASTRO_ORBITS.length, 6);
+    const Rr = mulberry32(20270901);
+    const ringW = [];
+    for (let oi = 0; oi < nMax; oi++) {
+      const o = ASTRO.orbits[oi];
+      if (!o) continue;
+      const def = o.def;
+      ringW.push(def.w);
+      const nDots = Math.round(def.dots * countK * 2.85);
+      for (let i = 0; i < nDots; i++) {
+        const patch = Rr() < 0.26 ? astroGauss(Rr) * 0.032 : astroGauss(Rr) * 0.0085;
+        const rr = R * def.r * (1 + patch);
+        const zoff = (astroGauss(Rr) * 0.006 + (Rr() < 0.2 ? astroGauss(Rr) * 0.028 : 0)) * R;
+        const ang0 = Rr() * TAU + o.theta0;
+        const speedK = 1 + (Rr() - 0.5) * 0.05;
+        const sizeF = (0.0021 + Math.pow(Rr(), 1.9) * 0.0042) * 2.2;
+        const alpha = 0.30 + Rr() * 0.52;
+        const tw = 0.7 + Rr() * 2.2;
+        const ph = Rr() * TAU;
+        const c = hexToRgb(pickR(Rr, def.cols));
+        rows.push(rr, zoff, ang0, oi, sizeF, alpha, speedK, tw, ph, c[0] / 255, c[1] / 255, c[2] / 255);
+      }
+      const nGlows = Math.round(def.glows * countK * 1.55);
+      for (let i = 0; i < nGlows; i++) {
+        const spike = Rr() < 0.18;
+        const band = 1 + astroGauss(Rr) * (spike ? 0.030 : 0.011);
+        const rr = R * def.r * band;
+        const zoff = astroGauss(Rr) * 0.010 * R;
+        const ang0 = Rr() * TAU + o.theta0;
+        const speedK = 1 + (Rr() - 0.5) * 0.04;
+        const sizeF = ((spike ? 0.014 : 0.0075) + Math.pow(Rr(), 1.7) * 0.014) * (spike ? 2.6 : 2.2);
+        const alpha = 0.18 + Rr() * 0.42;
+        const tw = 0.7 + Rr() * 2.0;
+        const ph = Rr() * TAU;
+        const c = hexToRgb(pickR(Rr, def.cols));
+        rows.push(rr, zoff, ang0, oi, sizeF, alpha, speedK, tw, ph, c[0] / 255, c[1] / 255, c[2] / 255);
+      }
+      const nBeads = Math.max(3, Math.round(def.beads * clamp(countK, 0.72, 1.08) * 1.15));
+      for (let i = 0; i < nBeads; i++) {
+        const rr = R * def.r * (1 + (Rr() - 0.5) * 0.012);
+        const ang0 = (i + 0.15 + Rr() * 0.7) / nBeads * TAU + o.theta0;
+        const speedK = 1 + (Rr() - 0.5) * 0.03;
+        const sizeF = (0.024 + Rr() * 0.038) * 1.55;
+        const alpha = 0.55 + Rr() * 0.40;
+        const tw = 0.8 + Rr() * 1.8;
+        const ph = Rr() * TAU;
+        const c = hexToRgb(pickR(Rr, def.cols));
+        rows.push(rr, 0, ang0, oi, sizeF, alpha, speedK, tw, ph, c[0] / 255, c[1] / 255, c[2] / 255);
+      }
+    }
+    const ringData = new Float32Array(rows);
+    const ringProg = glxProgram(GL_RING_VS, GL_FRAG_STAR, ['aLocal', 'aOrbit', 'aStyle', 'aColor']);
+    GLX.rings = { prog: ringProg, buf: glxBuf(gl, ringData), count: rows.length / 12 };
+    GLX.ringW = ringW;
+    GLX.finaleKey = key;
+    return true;
+  } catch (err) {
+    GLX.lastError = 'finale: ' + (err && err.message ? err.message : err);
+    GLX.failed = true;
+    GLX.ready = false;
+    GLX.sea = null;
+    GLX.rings = null;
+    return false;
+  }
+}
+
+function glFinaleReady() {
+  return !!(GLX.ready && !GLX.failed && GLX.sea && GLX.rings);
+}
+
+/* 提前准备 WebGL 资源，避免进入穿梭/终章首帧卡顿 */
+function glWarm() {
+  try {
+    const gl = glxBoot();
+    if (!gl) return false;
+    if (!GLX.warp) glxBuildWarp(gl);
+    return true;
+  } catch (err) {
+    GLX.lastError = 'warm: ' + (err && err.message ? err.message : err);
+    GLX.failed = true;
+    GLX.ready = false;
+    return false;
+  }
+}
+
+/* ---------- 穿梭：参考文件同款细密发光星点 ---------- */
+function glWarpDraw(p, t) {
+  try {
+    const gl = glxBoot();
+    if (!gl) return false;
+    glxSize(gl);
+    if (!GLX.warp) glxBuildWarp(gl);
+    if (!GLX.warp) return false;
+    const w = GLX.warp;
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(w.prog.prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, w.buf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 40, 24);
+    gl.disableVertexAttribArray(3);
+    const pp = clamp(p, 0, 1.08);
+    const travel = 96 * (0.22 * pp + 0.78 * Math.pow(pp, 1.72));
+    const land = LAYOUT.landscape;
+    const focal = MIN * (land ? 0.84 : 0.78);
+    const centerX = W * 0.5;
+    const centerY = H * (land ? 0.47 : 0.45);
+    const loc = (name) => glxLoc(w.prog, name);
+    gl.uniform2f(loc('uRes'), W, H);
+    gl.uniform2f(loc('uCenter'), centerX, centerY);
+    gl.uniform1f(loc('uLen'), 52);
+    gl.uniform1f(loc('uTravel'), travel);
+    gl.uniform1f(loc('uTime'), t);
+    gl.uniform1f(loc('uFocal'), focal);
+    gl.uniform1f(loc('uDpr'), GLX.dpr);
+    // 拖尾：把同一批星往前一个位置再画一遍，留下短促拉丝
+    gl.uniform1f(loc('uZShift'), 1.15);
+    gl.uniform1f(loc('uAlpha'), 0.36);
+    gl.drawArrays(gl.POINTS, 0, w.count);
+    gl.uniform1f(loc('uZShift'), 0);
+    gl.uniform1f(loc('uAlpha'), 1);
+    gl.drawArrays(gl.POINTS, 0, w.count);
+    /* 星轨线段 */
+    if (w.lineProg && w.lineCount) {
+      gl.useProgram(w.lineProg.prog);
+      gl.bindBuffer(gl.ARRAY_BUFFER, w.lineBuf);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+      gl.disableVertexAttribArray(2);
+      gl.disableVertexAttribArray(3);
+      const ll = (name) => glxLoc(w.lineProg, name);
+      gl.uniform2f(ll('uRes'), W, H);
+      gl.uniform2f(ll('uCenter'), centerX, centerY);
+      gl.uniform1f(ll('uLen'), 52);
+      gl.uniform1f(ll('uTravel'), travel);
+      gl.uniform1f(ll('uTime'), t);
+      gl.uniform1f(ll('uFocal'), focal);
+      gl.uniform1f(ll('uDpr'), GLX.dpr);
+      gl.uniform1f(ll('uAlpha'), 1);
+      gl.uniform1f(ll('uStretch'), 1.4 + 5.6 * smoothstep(0.12, 0.88, pp));
+      gl.drawArrays(gl.LINES, 0, w.lineCount);
+    }
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#03020c';
+    ctx.fillRect(0, 0, W, H);
+    if (BG.cosmos) {
+      ctx.globalAlpha = 0.30;
+      ctx.drawImage(BG.cosmos, 0, 0, W, H);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+    glxComposite();
+    ctx.save();
+    const endA = smoothstep(0.80, 1.02, pp);
+    if (endA > 0.001) {
+      const rad = Math.max(W, H) * (0.18 + 0.36 * endA);
+      const g = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, rad);
+      g.addColorStop(0, 'rgba(255,240,250,' + (0.85 * endA).toFixed(3) + ')');
+      g.addColorStop(0.25, 'rgba(255,190,230,' + (0.45 * endA).toFixed(3) + ')');
+      g.addColorStop(0.55, 'rgba(170,140,255,' + (0.18 * endA).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+    }
+    ctx.restore();
+    return true;
+  } catch (err) {
+    GLX.lastError = 'warp: ' + (err && err.message ? err.message : err);
+    GLX.failed = true;
+    GLX.ready = false;
+    return false;
+  }
+}
+
+/* ---------- 终章：星海 + 星环粒子（part: 'sea' 仅星海，'rings' 仅星环，缺省全部） ---------- */
+function glFinaleDraw(G, t, ringAlpha, seaAlpha, grow, part) {
+  try {
+    if (!glFinaleReady() || !glFinaleBuild()) return false;
+    const gl = GLX.gl;
+    const wantSea = (part !== 'rings') && seaAlpha > 0.004 && !!GLX.sea;
+    const wantRings = (part !== 'sea') && ringAlpha > 0.004 && !!GLX.rings;
+    if (!wantSea && !wantRings) return false;
+    glxSize(gl);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const cx = ASTRO.cx, cy = ASTRO.cy, R = ASTRO.R, camD = ASTRO.camD;
+
+    // 星海
+    if (wantSea) {
+      const s = GLX.sea;
+      gl.useProgram(s.prog.prog);
+      gl.bindBuffer(gl.ARRAY_BUFFER, s.buf);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 40, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 40, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 40, 24);
+      gl.disableVertexAttribArray(3);
+      const loc = (name) => glxLoc(s.prog, name);
+      gl.uniform2f(loc('uRes'), W, H);
+      gl.uniform2f(loc('uCenter'), cx, cy);
+      gl.uniform1f(loc('uDpr'), GLX.dpr);
+      gl.uniform1f(loc('uTime'), t);
+      gl.uniform1f(loc('uAlpha'), seaAlpha);
+      gl.uniform1f(loc('uR'), R);
+      gl.uniform1f(loc('uGrow'), grow);
+      gl.uniform1f(loc('uRoll'), t * 0.032 + (ASTRO.yaw || 0) * 0.22);
+      gl.drawArrays(gl.POINTS, 0, s.count);
+    }
+
+    // 星环粒子
+    if (wantRings) {
+      const rg = GLX.rings;
+      const orbitCount = Math.min(ASTRO.orbits.length, 6);
+      const mats = [];
+      for (let i = 0; i < 6; i++) {
+        const base = i < orbitCount ? ASTRO.orbits[i].base : [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        const m = m3Mul(G, base);
+        mats.push(new Float32Array([m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]));
+      }
+      const rw = GLX.ringW || [];
+      const wv = (i) => i < rw.length ? rw[i] : 0;
+      gl.useProgram(rg.prog.prog);
+      gl.bindBuffer(gl.ARRAY_BUFFER, rg.buf);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 48, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 48, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 48, 28);
+      gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 48, 36);
+      const loc = (name) => glxLoc(rg.prog, name);
+      gl.uniformMatrix3fv(loc('uM0'), false, mats[0]);
+      gl.uniformMatrix3fv(loc('uM1'), false, mats[1]);
+      gl.uniformMatrix3fv(loc('uM2'), false, mats[2]);
+      gl.uniformMatrix3fv(loc('uM3'), false, mats[3]);
+      gl.uniformMatrix3fv(loc('uM4'), false, mats[4]);
+      gl.uniformMatrix3fv(loc('uM5'), false, mats[5]);
+      gl.uniform3f(loc('uWa'), wv(0), wv(1), wv(2));
+      gl.uniform3f(loc('uWb'), wv(3), wv(4), wv(5));
+      gl.uniform2f(loc('uRes'), W, H);
+      gl.uniform2f(loc('uCenter'), cx, cy);
+      gl.uniform1f(loc('uTime'), t);
+      gl.uniform1f(loc('uR'), R);
+      gl.uniform1f(loc('uCamD'), camD);
+      gl.uniform1f(loc('uDpr'), GLX.dpr);
+      gl.uniform1f(loc('uAlpha'), ringAlpha);
+      gl.uniform1f(loc('uGrow'), grow);
+      gl.drawArrays(gl.POINTS, 0, rg.count);
+    }
+
+    glxComposite();
+    return true;
+  } catch (err) {
+    GLX.lastError = 'draw: ' + (err && err.message ? err.message : err);
+    GLX.failed = true;
+    GLX.ready = false;
+    GLX.sea = null;
+    GLX.rings = null;
+    return false;
+  }
 }
 
 /* ===== 25_countdown.js ===== */
@@ -4416,9 +5074,9 @@ const AstroScene = {
   build() {
     const key = W + 'x' + H + '@' + DPR;
     const land = W > H * 1.08;
-    const R = land ? Math.min(W * .265, H * .49) : W * .36;
+    const R = land ? Math.min(W * .265, H * .49) : Math.min(W * .48, H * .32);
     const cx = land ? W * .60 : W * .5;
-    const cy = land ? H * .51 : H * .66;
+    const cy = land ? H * .51 : H * .655;
     ASTRO.key = key; ASTRO.land = land; ASTRO.R = R; ASTRO.cx = cx; ASTRO.cy = cy;
     ASTRO.camD = R * 4.6;
     ASTRO.photoBase = m3Mul(m3RotZ(.10), m3Mul(m3RotY(-.14), m3RotX(1.06)));
@@ -4433,6 +5091,9 @@ const AstroScene = {
     ASTRO.yearS = ASTRO.year.S;
     ASTRO.stars = buildAstroStars(land, R, cx, cy);
     buildAstroSystem(land, R, cx, cy);
+    if (typeof glFinaleBuild === 'function') {
+      try { glFinaleBuild(); } catch (err) { console.error('gl finale build failed', err); }
+    }
     FilmWall.layout();
   },
   _buildLegacy() {
@@ -4520,65 +5181,122 @@ const AstroScene = {
     ASTRO.galaxyMix += (targetGal - ASTRO.galaxyMix) * Math.min(1, dt * 2.6);
 
     const reveal = smoothstep(-.12, .9, finalTime);
+    // 3D 视角：自动轻微漂移 + 用户拖拽偏移 + 入场时轻微甩入
+    const introSwing = -.26 * (1 - smoothstep(0, 1.7, finalTime));
+    const yaw = ASTRO.yaw + Math.sin(t * .14) * .07 + introSwing;
+    const pitch = clamp(ASTRO.pitch + Math.sin(t * .17 + .45) * .035, -1.25, 1.25);
+    const roll = Math.sin(t * .11 + 1.0) * .018 + ASTRO.yaw * .04;
+    const G = m3Mul(m3RotZ(roll), m3Mul(m3RotY(yaw), m3RotX(pitch)));
+    ASTRO._G = G;
+    const glReady = (typeof glFinaleReady === 'function') && glFinaleReady();
+    const bgVideo = (typeof finalBgActive === 'function') && finalBgActive();
+
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
-    if (ASTRO.bg) ctx.drawImage(ASTRO.bg, 0, 0, W, H);
-    if (ASTRO.galaxyMix > .01) {
-      ctx.globalAlpha = clamp(ASTRO.galaxyMix, 0, 1);
-      ctx.drawImage(ASTRO.galaxy, 0, 0, W, H);
-      ctx.globalAlpha = 1;
-    }
-
-    // 动态星点
-    ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < ASTRO.stars.length; i++) {
-      const s = ASTRO.stars[i];
-      const tw = .62 + .38 * Math.sin(t * s.tw + s.ph);
-      const a = s.a * tw * (.7 + .3 * reveal);
-      if (a <= .01) continue;
-      if (s.spark) {
-        const sz = s.size * (.8 + .26 * tw) * (1 + ASTRO.galaxyMix * .25);
-        ctx.globalAlpha = clamp(a, 0, 1);
-        ctx.drawImage(extraSpark(s.col), s.x - sz / 2, s.y - sz / 2, sz, sz);
+    if (bgVideo) {
+      // 用户提供的流光星海视频作为终章背景
+      ctx.clearRect(0, 0, W, H);
+      const vw = finalBg.videoWidth, vh = finalBg.videoHeight;
+      if (vw && vh) {
+        const sc = Math.max(W / vw, H / vh);
+        const dw = vw * sc, dh = vh * sc;
+        ctx.globalAlpha = clamp(.92 * smoothstep(0, .85, finalTime), 0, 1);
+        ctx.drawImage(finalBg, (W - dw) * .5, (H - dh) * .5, dw, dh);
+        ctx.globalAlpha = 1;
+      }
+      // 压暗文字区域，保证可读；星环所在区域保留视频的流光
+      if (land) {
+        const veil = ctx.createLinearGradient(0, 0, W * .86, 0);
+        veil.addColorStop(0, 'rgba(3,2,14,.76)');
+        veil.addColorStop(.46, 'rgba(3,2,14,.48)');
+        veil.addColorStop(.72, 'rgba(3,2,14,.12)');
+        veil.addColorStop(1, 'rgba(3,2,14,.10)');
+        ctx.fillStyle = veil;
+        ctx.fillRect(0, 0, W, H);
       } else {
-        ctx.globalAlpha = clamp(a * (.75 + .25 * tw), 0, 1);
-        ctx.fillStyle = s.col;
-        const rr = s.r * (1 + ASTRO.galaxyMix * .18);
-        ctx.beginPath(); ctx.arc(s.x, s.y, rr, 0, TAU); ctx.fill();
+        const veil = ctx.createLinearGradient(0, 0, 0, H * .70);
+        veil.addColorStop(0, 'rgba(3,2,14,.70)');
+        veil.addColorStop(.40, 'rgba(3,2,14,.46)');
+        veil.addColorStop(.68, 'rgba(3,2,14,.10)');
+        veil.addColorStop(1, 'rgba(3,2,14,.06)');
+        ctx.fillStyle = veil;
+        ctx.fillRect(0, 0, W, H * .70);
+      }
+      const bottomVeil = ctx.createLinearGradient(0, H * .72, 0, H);
+      bottomVeil.addColorStop(0, 'rgba(3,2,14,0)');
+      bottomVeil.addColorStop(1, 'rgba(3,2,14,.42)');
+      ctx.fillStyle = bottomVeil;
+      ctx.fillRect(0, H * .72, W, H * .28);
+    } else if (ASTRO.bg) {
+      ctx.drawImage(ASTRO.bg, 0, 0, W, H);
+      if (ASTRO.galaxyMix > .01) {
+        ctx.globalAlpha = clamp(ASTRO.galaxyMix, 0, 1);
+        ctx.drawImage(ASTRO.galaxy, 0, 0, W, H);
+        ctx.globalAlpha = 1;
       }
     }
-    ctx.globalAlpha = 1;
-    astroDrawRain(t, reveal * (1 - ASTRO.galaxyMix * .55));
+
+    if (!glReady) {
+      // 动态星点 + 流星雨（WebGL 不可用时的兜底）
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < ASTRO.stars.length; i++) {
+        const s = ASTRO.stars[i];
+        const tw = .62 + .38 * Math.sin(t * s.tw + s.ph);
+        const a = s.a * tw * (.7 + .3 * reveal);
+        if (a <= .01) continue;
+        if (s.spark) {
+          const sz = s.size * (.8 + .26 * tw) * (1 + ASTRO.galaxyMix * .25);
+          ctx.globalAlpha = clamp(a, 0, 1);
+          ctx.drawImage(extraSpark(s.col), s.x - sz / 2, s.y - sz / 2, sz, sz);
+        } else {
+          ctx.globalAlpha = clamp(a * (.75 + .25 * tw), 0, 1);
+          ctx.fillStyle = s.col;
+          const rr = s.r * (1 + ASTRO.galaxyMix * .18);
+          ctx.beginPath(); ctx.arc(s.x, s.y, rr, 0, TAU); ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+      astroDrawRain(t, reveal * (1 - ASTRO.galaxyMix * .55));
+    }
 
     const ra = clamp(ASTRO.ringAlpha, 0, 1);
+    const grow = .84 + .16 * smoothstep(0, 1.5, finalTime);
+    const pulse = 1 + .012 * Math.sin(t * 1.7);
+    const alpha = ra * reveal;
+    const useGL = glReady && typeof glFinaleDraw === 'function';
+    const glPart = (part, rA, sA) => {
+      if (!useGL) return false;
+      try {
+        return glFinaleDraw(G, t, rA, sA, grow, part);
+      } catch (err) {
+        console.error('gl finale failed', err);
+        return false;
+      }
+    };
+
+    // 星海（GL）：贯穿终章，星光拼字时依然保留
+    if (ra <= .004) glPart('sea', 0, .84 * reveal);
+
     if (ra > .004) {
-      const grow = .84 + .16 * smoothstep(0, 1.5, finalTime);
-      const pulse = 1 + .012 * Math.sin(t * 1.7);
-      const alpha = ra * reveal;
-      // 3D 视角：自动轻微漂移 + 用户拖拽偏移 + 入场时轻微甩入
-      const introSwing = -.26 * (1 - smoothstep(0, 1.7, finalTime));
-      const yaw = ASTRO.yaw + Math.sin(t * .14) * .07 + introSwing;
-      const pitch = clamp(ASTRO.pitch + Math.sin(t * .17 + .45) * .035, -1.25, 1.25);
-      const roll = Math.sin(t * .11 + 1.0) * .018 + ASTRO.yaw * .04;
-      const G = m3Mul(m3RotZ(roll), m3Mul(m3RotY(yaw), m3RotX(pitch)));
-      ASTRO._G = G;
+      if (!useGL) {
+        // 星环背后的柔光（Canvas 兜底）
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = .58 * alpha;
+        const glow = ctx.createRadialGradient(cx, cy, R * .1, cx, cy, R * 1.65);
+        glow.addColorStop(0, 'rgba(255,222,170,.18)');
+        glow.addColorStop(.42, 'rgba(255,195,120,.080)');
+        glow.addColorStop(.72, 'rgba(120,160,255,.045)');
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(cx - R * 1.7, cy - R * 1.7, R * 3.4, R * 3.4);
+        ctx.restore();
+      }
 
-      // 星环背后的柔光
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = .58 * alpha;
-      const glow = ctx.createRadialGradient(cx, cy, R * .1, cx, cy, R * 1.65);
-      glow.addColorStop(0, 'rgba(255,222,170,.18)');
-      glow.addColorStop(.42, 'rgba(255,195,120,.080)');
-      glow.addColorStop(.72, 'rgba(120,160,255,.045)');
-      glow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(cx - R * 1.7, cy - R * 1.7, R * 3.4, R * 3.4);
-      ctx.restore();
-
-      // 3D 环绕胶片：后侧卡片 → 星环后层 → 中央 2027 → 星环前层 → 前侧卡片
+      // 3D 环绕胶片：星海 → 后侧卡片 → （2D 星环后层）→ 中央 2027 → 星环粒子 → 前侧卡片
+      const seaOk = useGL ? glPart('sea', 0, alpha) : false;
       this.drawPhotoRing(now, finalTime, t, 'back');
-      astroDrawSystem(G, t, alpha, grow, 'back');
+      if (!seaOk) astroDrawSystem(G, t, alpha, grow, 'back');
 
       // 中央 2027 粒子字
       if (ASTRO.year && ra > .02) {
@@ -4592,7 +5310,11 @@ const AstroScene = {
         ctx.drawImage(ASTRO.year.c, -ys / 2, -ys / 2, ys, ys);
         ctx.restore();
       }
-      astroDrawSystem(G, t, alpha, grow, 'front');
+      if (useGL) {
+        if (!glPart('rings', alpha, 0)) astroDrawSystem(G, t, alpha, grow, 'front');
+      } else {
+        astroDrawSystem(G, t, alpha, grow, 'front');
+      }
       this.drawPhotoRing(now, finalTime, t, 'front');
     }
 
@@ -5446,79 +6168,80 @@ const replayBtn = document.getElementById('replayBtn');
 const flashEl = document.getElementById('flash');
 const musicBtn = document.getElementById('musicBtn');
 
-/* ---------- 3D 星海穿梭视频（Blender 渲染，内嵌；加载失败回退 Canvas 版本） ---------- */
-const VIDEO_SRC = { land: './starflight_land.mp4', port: './starflight_port.mp4' };
-const stageVideo = document.createElement('video');
-stageVideo.muted = true;
-stageVideo.defaultMuted = true;
-stageVideo.playsInline = true;
-stageVideo.setAttribute('muted', '');
-stageVideo.setAttribute('playsinline', '');
-stageVideo.setAttribute('webkit-playsinline', '');
-stageVideo.setAttribute('preload', 'none');
-stageVideo.setAttribute('aria-hidden', 'true');
-stageVideo.style.cssText = 'position:fixed;left:-8px;top:-8px;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1;';
-document.body.appendChild(stageVideo);
+/* ---------- 终章背景视频：用户提供的流光星海，循环静音；加载失败自动回退星环自带背景 ---------- */
+const FINALBG_SRC = { land: './finalbg_land.mp4', port: './finalbg_port.mp4' };
+const finalBg = document.createElement('video');
+finalBg.className = 'final-bg-video';
+finalBg.muted = true;
+finalBg.defaultMuted = true;
+finalBg.loop = true;
+finalBg.playsInline = true;
+finalBg.preload = 'auto';
+finalBg.setAttribute('muted', '');
+finalBg.setAttribute('playsinline', '');
+finalBg.setAttribute('webkit-playsinline', '');
+finalBg.setAttribute('aria-hidden', 'true');
+finalBg.setAttribute('disablepictureinpicture', '');
+const appHost = document.getElementById('app');
+if (appHost) appHost.insertBefore(finalBg, appHost.firstChild);
 
-let stageVideoMode = '';
-let stageVideoFailed = false;
+let finalBgMode = '';
+let finalBgFailed = false;
+let finalBgPlayError = '';
 
-function applyStageVideoMode(mode) {
-  const src = VIDEO_SRC[mode];
-  stageVideoMode = mode;
-  // Cross-origin (CDN) videos need CORS before loading, otherwise drawing them to canvas taints it.
-  if (/^https?:/i.test(src)) stageVideo.crossOrigin = 'anonymous';
-  else stageVideo.removeAttribute('crossorigin');
-  stageVideo.src = src;
-  try { stageVideo.load(); } catch (err) { /* ignore */ }
+function applyFinalBgMode(mode) {
+  if (finalBgFailed) return;
+  const src = FINALBG_SRC[mode];
+  if (!src) { finalBgFailed = true; return; }
+  finalBgMode = mode;
+  finalBg.src = src;
+  try { finalBg.load(); } catch (err) { /* ignore */ }
 }
 
-function ensureStageVideo() {
-  if (stageVideoFailed) return;
+function ensureFinalBg() {
+  if (finalBgFailed) return;
   const mode = LAYOUT.landscape ? 'land' : 'port';
-  if (stageVideoMode !== mode) applyStageVideoMode(mode);
+  if (finalBgMode !== mode) applyFinalBgMode(mode);
 }
 
-stageVideo.addEventListener('error', () => { stageVideoFailed = true; });
-
-function beginStageVideoPlayback(startSec) {
-  if (stageVideoFailed) return;
-  const from = clamp(startSec, 0, COSMOS_DUR - .04);
-  try { stageVideo.currentTime = from; } catch (err) { /* ignore */ }
-  const p = stageVideo.play();
+function tryFinalBgPlay() {
+  if (ST.stage !== 'final' || finalBgFailed) return;
+  const p = finalBg.play();
   if (p && p.catch) p.catch(err => {
-    if (err && (err.name === 'NotAllowedError' || err.name === 'NotSupportedError')) stageVideoFailed = true;
+    finalBgPlayError = err ? (err.name + ': ' + err.message) : 'play failed';
+    if (err && (err.name === 'NotSupportedError')) finalBgFailed = true;
   });
 }
 
-function playStageVideo(fromSec = 0) {
-  if (stageVideoFailed) return;
-  const mode = LAYOUT.landscape ? 'land' : 'port';
-  const from = clamp(fromSec, 0, COSMOS_DUR - .04);
-  if (stageVideoMode !== mode) {
-    applyStageVideoMode(mode);
-    stageVideo.addEventListener('loadedmetadata', () => {
-      if (ST.stage !== 'cosmos') return;
-      beginStageVideoPlayback(clamp((performance.now() - ST.stageStart) / 1000, 0, COSMOS_DUR - .04));
-    }, { once: true });
-    return;
+function startFinalBg() {
+  if (finalBgFailed) return;
+  ensureFinalBg();
+  try { finalBg.currentTime = 0; } catch (err) { /* ignore */ }
+  tryFinalBgPlay();
+  // 某些移动浏览器在 seek 完成前会忽略 play()，补两次重试即可稳定起播
+  setTimeout(tryFinalBgPlay, 90);
+  setTimeout(tryFinalBgPlay, 260);
+  finalBg.addEventListener('canplay', tryFinalBgPlay, { once: true });
+}
+
+function stopFinalBg() {
+  try { finalBg.pause(); } catch (err) { /* ignore */ }
+}
+
+function finalBgActive() {
+  return ST.stage === 'final' && !finalBgFailed && finalBg.readyState >= 2 && finalBg.videoWidth > 0;
+}
+
+finalBg.addEventListener('error', () => { finalBgFailed = true; });
+finalBg.addEventListener('loadeddata', () => {
+  if (ST.stage === 'final' && !finalBgFailed) {
+    const p = finalBg.play();
+    if (p && p.catch) p.catch(err => {
+      finalBgPlayError = err ? (err.name + ': ' + err.message) : 'play failed';
+    });
   }
-  beginStageVideoPlayback(from);
-}
-
-function pauseStageVideo() {
-  try { stageVideo.pause(); } catch (err) { /* ignore */ }
-}
-
-function drawStageVideo() {
-  if (stageVideoFailed || stageVideo.readyState < 2 || !stageVideo.videoWidth) return false;
-  if (stageVideo.paused && !stageVideo.ended) return false;
-  const vw = stageVideo.videoWidth, vh = stageVideo.videoHeight;
-  const scale = Math.max(W / vw, H / vh);
-  const dw = vw * scale, dh = vh * scale;
-  ctx.drawImage(stageVideo, (W - dw) * .5, (H - dh) * .5, dw, dh);
-  return true;
-}
+});
+finalBg.addEventListener('contextmenu', (e) => e.preventDefault());
 
 /* ---------- 背景音乐：触碰不到的你（用户提供，从 58 秒起） ---------- */
 const AUDIO_SRC = './bgm.mp3';
@@ -5579,6 +6302,7 @@ function setStage(s) {
   ST.stage = s;
   if (appEl) appEl.dataset.stage = s;
   document.documentElement.dataset.stage = s;
+  if (finalBg) finalBg.classList.toggle('on', s === 'final');
 }
 
 function flashOverlay(alpha = .6, dur = 850) {
@@ -5623,8 +6347,8 @@ function resetToIntro(now = performance.now(), silent = false) {
   ST.finalTime = 0;
   ST.replayReady = false;
   ST.lastNum = 5;
-  pauseStageVideo();
-  try { if (stageVideo.readyState >= 1) stageVideo.currentTime = 0; } catch (err) { /* ignore */ }
+  stopFinalBg();
+  try { if (finalBg.readyState >= 1) finalBg.currentTime = 0; } catch (err) { /* ignore */ }
   finalLayer.classList.remove('show');
   finalLayer.setAttribute('aria-hidden', 'true');
   countdownLayer.classList.remove('show');
@@ -5644,7 +6368,7 @@ function resetToIntro(now = performance.now(), silent = false) {
 
 function startIntro() {
   if (ST.stage !== 'intro' || ST.introStarted) return;
-  ensureStageVideo();
+  ensureFinalBg();
   if (bgmEnabled) startBgm();
   ST.introStarted = true;
   ST.introAt = performance.now();
@@ -5658,7 +6382,8 @@ function startIntro() {
 
 /* ---------- 倒计时 ---------- */
 function enterCountdown(now = performance.now()) {
-  ensureStageVideo();
+  ensureFinalBg();
+  if (typeof glWarm === 'function') glWarm();
   closeExtras();
   setStage('countdown');
   ST.stageStart = now;
@@ -5723,8 +6448,9 @@ function enterCosmos(now = performance.now()) {
   clearFX();
   PETALS.on = false;
   PETALS.list.length = 0;
+  ensureFinalBg();
+  if (typeof glWarm === 'function') glWarm();
   flashOverlay(.82, 950);
-  playStageVideo(0);
 }
 
 /* ---------- 终章 ---------- */
@@ -5750,9 +6476,9 @@ function spawnFinalFirework() {
 }
 
 function enterFinal(now = performance.now()) {
-  pauseStageVideo();
   closeExtras();
   setStage('final');
+  startFinalBg();
   ST.stageStart = now;
   ST.finalTime = 0;
   ST.finalNextFire = .85;
@@ -5916,8 +6642,7 @@ function onResize() {
 /* 由 00_core.js 的 handleResize() 调用 */
 function layoutChanged() {
   COS.rimKey = '';
-  if (ST.stage === 'cosmos') playStageVideo((performance.now() - ST.stageStart) / 1000);
-  else ensureStageVideo();
+  ensureFinalBg();
   if (PETALS.on) initPetals(40);
   relayoutExtras();
 }
@@ -5995,7 +6720,10 @@ function draw(now) {
     drawParticleCountdown(e, t);
     drawFX();
   } else if (ST.stage === 'cosmos') {
-    if (!drawStageVideo()) drawCosmos(clamp((now - ST.stageStart) / 1000, 0, COSMOS_DUR + .2), COSMOS_DUR);
+    const cp = clamp((now - ST.stageStart) / 1000, 0, COSMOS_DUR + .2);
+    let warpOk = false;
+    if (typeof glWarpDraw === 'function') warpOk = glWarpDraw(cp / COSMOS_DUR, t);
+    if (!warpOk) drawCosmos(cp, COSMOS_DUR);
     drawFX();
     if (PETALS.list.length) drawPetals();
   } else {
@@ -6025,7 +6753,7 @@ function jump(stage, tSec = 0) {
   ST.introStarted = false;
   ST.introAt = 0;
   ST.replayReady = false;
-  pauseStageVideo();
+  stopFinalBg();
 
   if (!stage || stage === 'intro') {
     resetToIntro(now, true);
@@ -6049,7 +6777,6 @@ function jump(stage, tSec = 0) {
     ST.stageStart = now - Math.min(t, COSMOS_DUR - .05) * 1000;
     ST.lastNum = 0;
     setStage('cosmos');
-    playStageVideo(Math.min(t, COSMOS_DUR - .05));
     return;
   }
   // final
@@ -6062,6 +6789,7 @@ function jump(stage, tSec = 0) {
   finalLayer.setAttribute('aria-hidden', 'false');
   AstroScene.enter();
   setStage('final');
+  startFinalBg();
   if (t > .5) {
     spawnFinalFirework();
     setTimeout(() => { if (ST.stage === 'final') spawnFinalFirework(); }, 300);
@@ -6094,7 +6822,7 @@ function init() {
   initSprites();
   buildAmbientModels();
   handleResize();
-  ensureStageVideo();
+  ensureFinalBg();
   bindEvents();
   initExtras();
   syncMusicBtn();
@@ -6105,8 +6833,21 @@ function init() {
     FX, PETALS, startBgm, onMusicToggle,
     get extras() { return getExtrasDebug(); },
     get layout() { return LAYOUT; },
-    get video() { return stageVideo; },
-    get videoFailed() { return stageVideoFailed; },
+    get video() { return finalBg; },
+    get videoFailed() { return finalBgFailed; },
+    get videoActive() { return finalBgActive(); },
+    get videoError() { return finalBgPlayError; },
+    get glInfo() {
+      return {
+        ready: !!(GLX.ready && !GLX.failed),
+        failed: !!GLX.failed,
+        warp: !!GLX.warp,
+        sea: !!GLX.sea,
+        rings: !!GLX.rings,
+        renderer: GLX.gl ? String(GLX.gl.getParameter(GLX.gl.RENDERER) || 'webgl') : '',
+        error: GLX.lastError || ''
+      };
+    },
     get music() { return bgm; },
     get musicEnabled() { return bgmEnabled; },
     get musicStarted() { return bgmStarted; }
