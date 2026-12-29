@@ -6258,16 +6258,55 @@ bgm.preload = 'auto';
 bgm.loop = true;
 bgm.volume = .8;
 bgm.setAttribute('playsinline', '');
-bgm.src = AUDIO_SRC;
+const AUDIO_INLINE = /^data:/i.test(AUDIO_SRC);
+if (AUDIO_INLINE) bgm.src = AUDIO_SRC;
 let bgmEnabled = true;
 let bgmStarted = false;
 let bgmWarmTried = false;
+let bgmFetchAbort = null;
+let bgmBlobUrl = '';
 
-/* 直接使用原生 preload：浏览器会边下载边缓存，点开后立刻可播；
-   不再用 fetch→Blob 二次下载，避免和照片加载抢带宽（网页版尤其明显）。 */
+/* 手机浏览器经常忽略 audio 的原生 preload（直到用户点下才肯下载），
+   所以这里在后台先用 fetch 把音频整段下载成 Blob；下载完成后才设置音频源、不重复请求。
+   如果用户在下载完成前就点了信封：中止 fetch，立即改用原地址让 <audio> 流式播放，
+   保证任何时候都只有一路音频下载。离线单文件版是 data URI，直接交给 <audio>。 */
 function warmBgmSource() {
   if (bgmWarmTried) return;
   bgmWarmTried = true;
+  if (AUDIO_INLINE || !/^https?:$/i.test(location.protocol)) {
+    ensureBgmSrc();
+    try { bgm.load(); } catch (err) { /* ignore */ }
+    return;
+  }
+  if (typeof fetch !== 'function') { ensureBgmSrc(); return; }
+  const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+  bgmFetchAbort = ctrl;
+  fetch(AUDIO_SRC, {
+    mode: 'same-origin', credentials: 'same-origin', cache: 'force-cache',
+    signal: ctrl ? ctrl.signal : undefined
+  }).then((r) => {
+    if (!r.ok) throw new Error('bgm fetch ' + r.status);
+    return r.blob();
+  }).then((blob) => {
+    bgmFetchAbort = null;
+    if (bgmStarted || bgm.getAttribute('src')) return; // 用户已经先起播，不再切换播放源
+    bgmBlobUrl = URL.createObjectURL(blob);
+    bgm.src = bgmBlobUrl;
+    try { bgm.load(); } catch (err) { /* ignore */ }
+    if (bgmStarted) { try { bgm.play(); } catch (err) { /* ignore */ } }
+    syncMusicBtn();
+  }).catch(() => {
+    if (bgmFetchAbort === ctrl) bgmFetchAbort = null;
+  });
+}
+
+function ensureBgmSrc() {
+  if (bgm.getAttribute('src')) return;
+  if (bgmFetchAbort) {
+    try { bgmFetchAbort.abort(); } catch (err) { /* ignore */ }
+    bgmFetchAbort = null;
+  }
+  bgm.src = AUDIO_SRC;
   try { bgm.load(); } catch (err) { /* ignore */ }
 }
 
@@ -6284,6 +6323,7 @@ function startBgm(restart = false) {
   if (restart) {
     try { bgm.currentTime = 0; } catch (err) { /* ignore */ }
   }
+  ensureBgmSrc();
   bgmStarted = true;
   try {
     const p = bgm.play();
