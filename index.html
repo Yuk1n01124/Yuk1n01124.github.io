@@ -3527,7 +3527,7 @@ const ASTRO = {
   bg: null, galaxy: null, ringGold: null, ringBlue: null, ringTilt1: null, ringTilt2: null, year: null,
   stars: [], orbs: [], miniEls: [], miniBuilt: false,
   orbits: [], rain: [], dust: null, heroes: [],
-  photoImgs: null, photoCards: null, photoCardsKey: '', photoDirty: false, cardW: 80, cardH: 107,
+  photoImgs: null, photoCards: null, photoBacks: null, photoCardsKey: '', photoDirty: false, cardW: 80, cardH: 107, photoBase: null, photoAngle: 0,
   ringAlpha: 0, galaxyMix: 0, lastNow: 0,
   yaw: 0, pitch: 0, yawVel: 0, pitchVel: 0, dragging: false
 };
@@ -3890,20 +3890,21 @@ function rrPath(x, X, Y, Wd, Ht, rad) {
 
 function bakeAstroPhotoCards() {
   if (!ASTRO.photoImgs) preloadAstroPhotos();
-  const key = W + 'x' + H + '@' + DPR;
-  if (ASTRO.photoCardsKey === key && ASTRO.photoCards && !ASTRO.photoDirty) return;
+  const key = 'v2|' + W + 'x' + H + '@' + DPR;
+  if (ASTRO.photoCardsKey === key && ASTRO.photoCards && ASTRO.photoBacks && !ASTRO.photoDirty) return;
   const land = ASTRO.land, R = ASTRO.R;
-  const mw = Math.round(clamp(R * (land ? .25 : .40), land ? 48 : 58, land ? 96 : 82));
+  const mw = Math.round(clamp(R * (land ? .27 : .43), land ? 54 : 60, land ? 104 : 86));
   const mh = Math.round(mw * 1.34);
   ASTRO.cardW = mw; ASTRO.cardH = mh;
   const sc = clamp(DPR * 1.25, 1.5, 2.2);
-  const cards = [];
+  const cards = [], backs = [];
   let allReady = true;
   for (let i = 0; i < FILM_PHOTOS.length; i++) {
     const img = ASTRO.photoImgs[i];
     if (!img || !img.complete || !img.naturalWidth) {
       allReady = false;
       cards.push(null);
+      backs.push(null);
       continue;
     }
     const cv = makeCanvas(mw * sc, mh * sc);
@@ -3955,8 +3956,66 @@ function bakeAstroPhotoCards() {
     x.lineWidth = .7;
     x.strokeRect(ix, iy, iw, ih);
     cards.push(cv);
+
+    // 背面：3D 环绕时翻转朝外的胶片背面
+    const bv = makeCanvas(mw * sc, mh * sc);
+    const b = bv.getContext('2d');
+    b.scale(sc, sc);
+    const bg = b.createLinearGradient(0, 0, mw, mh);
+    bg.addColorStop(0, '#190b18');
+    bg.addColorStop(.55, '#070712');
+    bg.addColorStop(1, '#1b100f');
+    b.fillStyle = bg;
+    b.fillRect(0, 0, mw, mh);
+    rrPath(b, .5, .5, mw - 1, mh - 1, 2.4);
+    b.strokeStyle = 'rgba(236, 202, 126, .76)';
+    b.lineWidth = 1; b.stroke();
+    rrPath(b, 1.6, 1.6, mw - 3.2, mh - 3.2, 1.8);
+    b.strokeStyle = 'rgba(255, 243, 214, .12)';
+    b.lineWidth = .6; b.stroke();
+    b.fillStyle = 'rgba(240, 207, 137, .80)';
+    for (let j = 0; j < nPerf; j++) {
+      const bx = startX + j * (perfW + gap);
+      b.fillRect(bx, 2.6, perfW, perfH);
+      b.fillRect(bx, mh - 2.6 - perfH, perfW, perfH);
+    }
+    // 星芒徽记
+    b.save();
+    b.translate(mw / 2, mh * .42);
+    const sr = mw * .092;
+    b.fillStyle = 'rgba(255, 232, 180, .94)';
+    starPath(b, 0, 0, sr, sr * .42, 4);
+    b.fill();
+    b.strokeStyle = 'rgba(255, 236, 190, .46)';
+    b.lineWidth = .7;
+    b.beginPath(); b.arc(0, 0, sr * 1.75, 0, TAU); b.stroke();
+    b.globalAlpha = .28;
+    b.beginPath(); b.arc(0, 0, sr * 2.55, 0, TAU); b.stroke();
+    b.restore();
+    // 星座点
+    b.fillStyle = 'rgba(255, 230, 180, .62)';
+    for (let k = 0; k < 28; k++) {
+      const a2 = (k / 28) * TAU + (k % 3) * .37;
+      const rr2 = mw * (.20 + .17 * ((k * 7) % 5) / 5);
+      b.beginPath();
+      b.arc(mw / 2 + Math.cos(a2) * rr2, mh * .42 + Math.sin(a2) * rr2 * .95, k % 6 === 0 ? 1.05 : .5, 0, TAU);
+      b.fill();
+    }
+    b.textAlign = 'center';
+    b.textBaseline = 'alphabetic';
+    b.fillStyle = 'rgba(255, 225, 170, .82)';
+    b.font = `600 ${Math.max(4.2, mw * .064)}px 'Cormorant Garamond', 'Times New Roman', serif`;
+    b.fillText('HXL · 2027', mw / 2, mh * .665);
+    b.fillStyle = 'rgba(255, 237, 200, .92)';
+    b.font = `600 ${Math.max(4.6, mw * .074)}px 'Noto Serif SC', 'Songti SC', 'STSong', serif`;
+    b.fillText('胡欣蕾', mw / 2, mh * .745);
+    b.fillStyle = 'rgba(255, 225, 170, .60)';
+    b.font = `500 ${Math.max(3.6, mw * .050)}px 'Cormorant Garamond', 'Times New Roman', serif`;
+    b.fillText('35MM · MEMORY', mw / 2, mh * .795);
+    backs.push(bv);
   }
   ASTRO.photoCards = cards;
+  ASTRO.photoBacks = backs;
   ASTRO.photoCardsKey = key;
   ASTRO.photoDirty = !allReady;
 }
@@ -4023,7 +4082,7 @@ function buildAstroSystem(land, R, cx, cy) {
   // 环绕星环的粒子星尘
   const dust = {
     base: m3Mul(m3RotZ(.20), m3Mul(m3RotY(-.12), m3RotX(.46))),
-    dots: [], glows: []
+    dots: [], glows: [], sphereDots: [], sphereGlows: []
   };
   const dustWarm = ['#fffaf0', '#ffe6ba', '#ffd49a', '#ffdca8', '#e6c36a'];
   const dustCool = ['#ffffff', '#e8f6ff', '#bfe6ff', '#8fdfff', '#d8ecff', '#9bb8ff'];
@@ -4043,6 +4102,25 @@ function buildAstroSystem(land, R, cx, cy) {
       a, w: .5 + Rg() * .8, radK: .36 + Math.pow(Rg(), .68) * 1.34, yoff: .08 + .18 * Math.pow(Rg(), 1.18), zoff: astroGauss(Rg) * .055,
       size: .008 + Math.pow(Rg(), 1.55) * .018, col: pickR(Rg, Rg() < .45 ? dustWarm : dustCool),
       alpha: .24 + Rg() * .44, tw: .7 + Rg() * 2.0, ph: Rg() * TAU
+    });
+  }
+  // 环绕星环的立体球壳星尘（增强 3D 体积感）
+  const nSphereDots = Math.round(920 * countK);
+  const nSphereGlows = Math.round(190 * countK);
+  for (let i = 0; i < nSphereDots; i++) {
+    const a = Rg() * TAU, rr = .32 + Math.pow(Rg(), .62) * 1.55;
+    dust.sphereDots.push({
+      x: Math.cos(a) * rr, y: Math.sin(a) * rr * .82, z: (Rg() - .5) * 2.0,
+      size: .0018 + Math.pow(Rg(), 1.9) * .0040, col: pickR(Rg, Rg() < .5 ? dustWarm : dustCool),
+      alpha: .18 + Rg() * .42, tw: .8 + Rg() * 2.0, ph: Rg() * TAU
+    });
+  }
+  for (let i = 0; i < nSphereGlows; i++) {
+    const a = Rg() * TAU, rr = .38 + Math.pow(Rg(), .68) * 1.5;
+    dust.sphereGlows.push({
+      x: Math.cos(a) * rr, y: Math.sin(a) * rr * .82, z: (Rg() - .5) * 1.9,
+      size: .007 + Math.pow(Rg(), 1.5) * .016, col: pickR(Rg, Rg() < .48 ? dustWarm : dustCool),
+      alpha: .18 + Rg() * .38, tw: .8 + Rg() * 1.9, ph: Rg() * TAU
     });
   }
   ASTRO.dust = dust;
@@ -4095,9 +4173,12 @@ function astroDrawRain(t, reveal) {
   ctx.restore();
 }
 
-function astroDrawSystem(G, t, alpha, grow) {
+function astroDrawSystem(G, t, alpha, grow, pass) {
   if (alpha <= .004) return;
   const R = ASTRO.R, cx = ASTRO.cx, cy = ASTRO.cy, camD = ASTRO.camD;
+  const passMode = pass || 'all';
+  const wantBack = passMode === 'back', wantFront = passMode === 'front';
+  const inPass = (wz) => passMode === 'all' || (wantBack ? wz < 0 : wz >= 0);
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   ctx.lineCap = 'round';
@@ -4114,6 +4195,7 @@ function astroDrawSystem(G, t, alpha, grow) {
       const wx = M[0] * lx + M[1] * ly + M[2] * lz;
       const wy = M[3] * lx + M[4] * ly + M[5] * lz;
       const wz = M[6] * lx + M[7] * ly + M[8] * lz;
+      if (!inPass(wz)) continue;
       const s = camD / (camD - wz);
       const px = cx + wx * s, py = cy + wy * s;
       if (px < -18 || px > W + 18 || py < -18 || py > H + 18) continue;
@@ -4132,6 +4214,7 @@ function astroDrawSystem(G, t, alpha, grow) {
       const wx = M[0] * lx + M[1] * ly + M[2] * lz;
       const wy = M[3] * lx + M[4] * ly + M[5] * lz;
       const wz = M[6] * lx + M[7] * ly + M[8] * lz;
+      if (!inPass(wz)) continue;
       const s = camD / (camD - wz);
       const px = cx + wx * s, py = cy + wy * s;
       if (px < -36 || px > W + 36 || py < -36 || py > H + 36) continue;
@@ -4143,6 +4226,43 @@ function astroDrawSystem(G, t, alpha, grow) {
       ctx.globalAlpha = clamp(a, 0, 1);
       ctx.drawImage(extraGlow(p.col), px - sz / 2, py - sz / 2, sz, sz);
     }
+    // 立体球壳星尘
+    const sRot = t * .016, cs = Math.cos(sRot), sn = Math.sin(sRot);
+    for (const p of D.sphereDots) {
+      const lx = (p.x * cs - p.z * sn) * R, ly = p.y * R, lz = (p.x * sn + p.z * cs) * R;
+      const wx = M[0] * lx + M[1] * ly + M[2] * lz;
+      const wy = M[3] * lx + M[4] * ly + M[5] * lz;
+      const wz = M[6] * lx + M[7] * ly + M[8] * lz;
+      if (!inPass(wz)) continue;
+      const s = camD / (camD - wz);
+      const px = cx + wx * s, py = cy + wy * s;
+      if (px < -18 || px > W + 18 || py < -18 || py > H + 18) continue;
+      const tw = .62 + .38 * Math.sin(t * p.tw + p.ph);
+      const df = clamp(.55 + (wz / (R * 1.8)) * .25, .38, 1);
+      const a = p.alpha * tw * alpha * df;
+      if (a < .009) continue;
+      ctx.globalAlpha = clamp(a, 0, 1);
+      ctx.fillStyle = p.col;
+      const r = Math.max(.5, p.size * R * s);
+      ctx.beginPath(); ctx.arc(px, py, r, 0, TAU); ctx.fill();
+    }
+    for (const p of D.sphereGlows) {
+      const lx = (p.x * cs - p.z * sn) * R, ly = p.y * R, lz = (p.x * sn + p.z * cs) * R;
+      const wx = M[0] * lx + M[1] * ly + M[2] * lz;
+      const wy = M[3] * lx + M[4] * ly + M[5] * lz;
+      const wz = M[6] * lx + M[7] * ly + M[8] * lz;
+      if (!inPass(wz)) continue;
+      const s = camD / (camD - wz);
+      const px = cx + wx * s, py = cy + wy * s;
+      if (px < -40 || px > W + 40 || py < -40 || py > H + 40) continue;
+      const tw = .62 + .38 * Math.sin(t * p.tw + p.ph);
+      const df = clamp(.55 + (wz / (R * 1.8)) * .25, .38, 1);
+      const a = p.alpha * tw * alpha * df * .88;
+      if (a < .009) continue;
+      const sz = p.size * R * s * (.8 + .4 * tw) * grow;
+      ctx.globalAlpha = clamp(a, 0, 1);
+      ctx.drawImage(extraGlow(p.col), px - sz / 2, py - sz / 2, sz, sz);
+    }
   }
 
   // 轨道粒子环
@@ -4150,21 +4270,31 @@ function astroDrawSystem(G, t, alpha, grow) {
     const def = o.def, M = m3Mul(G, o.base);
     const th = def.w * t + o.theta0;
     const lw = Math.max(1, R * def.lw);
-    for (let pass = 0; pass < 3; pass++) {
-      const w = pass === 0 ? lw * 4.2 : pass === 1 ? lw * 1.85 : lw * .62;
-      const la = pass === 0 ? .12 : pass === 1 ? .44 : 1;
+    // 轨道线 3D 采样点（按前后景拆分布局）
+    const linePts = [];
+    for (let k = 0; k <= 76; k++) {
+      const a = k / 76 * TAU;
+      const lx = Math.cos(a) * R * def.r, ly = Math.sin(a) * R * def.r;
+      const wz = M[6] * lx + M[7] * ly;
+      const s = camD / (camD - wz);
+      linePts.push({ x: cx + (M[0] * lx + M[1] * ly) * s, y: cy + (M[3] * lx + M[4] * ly) * s, wz });
+    }
+    for (let st = 0; st < 3; st++) {
+      const w = st === 0 ? lw * 4.2 : st === 1 ? lw * 1.85 : lw * .62;
+      const la = st === 0 ? .12 : st === 1 ? .44 : 1;
       ctx.lineWidth = w;
-      ctx.strokeStyle = pass === 1 ? (def.line || def.hi) : def.hi;
+      ctx.strokeStyle = st === 1 ? (def.line || def.hi) : def.hi;
       ctx.globalAlpha = clamp(alpha * def.lwA * la, 0, 1);
       ctx.beginPath();
-      for (let k = 0; k <= 76; k++) {
-        const a = k / 76 * TAU;
-        const lx = Math.cos(a) * R * def.r, ly = Math.sin(a) * R * def.r;
-        const wz = M[6] * lx + M[7] * ly;
-        const s = camD / (camD - wz);
-        const px = cx + (M[0] * lx + M[1] * ly) * s;
-        const py = cy + (M[3] * lx + M[4] * ly) * s;
-        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      let drawing = false;
+      for (let k = 0; k < 76; k++) {
+        const p0 = linePts[k], p1 = linePts[k + 1];
+        const mid = (p0.wz + p1.wz) * .5;
+        const ok = passMode === 'all' || (wantBack ? mid < 0 : mid >= 0);
+        if (ok) {
+          if (!drawing) { ctx.moveTo(p0.x, p0.y); drawing = true; }
+          ctx.lineTo(p1.x, p1.y);
+        } else drawing = false;
       }
       ctx.stroke();
     }
@@ -4174,6 +4304,7 @@ function astroDrawSystem(G, t, alpha, grow) {
       const wx = M[0] * lx + M[1] * ly + M[2] * lz;
       const wy = M[3] * lx + M[4] * ly + M[5] * lz;
       const wz = M[6] * lx + M[7] * ly + M[8] * lz;
+      if (!inPass(wz)) continue;
       const s = camD / (camD - wz);
       const px = cx + wx * s, py = cy + wy * s;
       if (px < -14 || px > W + 14 || py < -14 || py > H + 14) continue;
@@ -4193,6 +4324,7 @@ function astroDrawSystem(G, t, alpha, grow) {
       const wx = M[0] * lx + M[1] * ly + M[2] * lz;
       const wy = M[3] * lx + M[4] * ly + M[5] * lz;
       const wz = M[6] * lx + M[7] * ly + M[8] * lz;
+      if (!inPass(wz)) continue;
       const s = camD / (camD - wz);
       const px = cx + wx * s, py = cy + wy * s;
       if (px < -32 || px > W + 32 || py < -32 || py > H + 32) continue;
@@ -4208,6 +4340,7 @@ function astroDrawSystem(G, t, alpha, grow) {
       const ang = p.a + th * p.w, rr = R * def.r * p.band;
       const lx = Math.cos(ang) * rr, ly = Math.sin(ang) * rr, lz = 0;
       const wx = M[0] * lx + M[1] * ly, wy = M[3] * lx + M[4] * ly, wz = M[6] * lx + M[7] * ly;
+      if (!inPass(wz)) continue;
       const s = camD / (camD - wz);
       const px = cx + wx * s, py = cy + wy * s;
       const tw = .6 + .4 * Math.sin(t * p.tw + p.ph);
@@ -4228,6 +4361,7 @@ function astroDrawSystem(G, t, alpha, grow) {
     const rr = R * def.r;
     const lx = Math.cos(th) * rr, ly = Math.sin(th) * rr;
     const wx = M[0] * lx + M[1] * ly, wy = M[3] * lx + M[4] * ly, wz = M[6] * lx + M[7] * ly;
+    if (!inPass(wz)) continue;
     const s = camD / (camD - wz);
     const px = cx + wx * s, py = cy + wy * s;
     const tw = .68 + .32 * Math.sin(t * h.tw + h.ph);
@@ -4243,6 +4377,40 @@ function astroDrawSystem(G, t, alpha, grow) {
   ctx.restore();
 }
 
+/* ---------- 3D 胶片卡透视贴图 ---------- */
+function drawAstroProjectedPhoto(img, q, strips = 10) {
+  if (!img) return;
+  const { tl, tr, br, bl } = q;
+  if (!tl || !tr || !br || !bl) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(tl.x, tl.y);
+  ctx.lineTo(tr.x, tr.y);
+  ctx.lineTo(br.x, br.y);
+  ctx.lineTo(bl.x, bl.y);
+  ctx.closePath();
+  ctx.fillStyle = '#05050c';
+  ctx.fill();
+  ctx.clip();
+  ctx.imageSmoothingEnabled = true;
+  if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+  const iw = img.width, ih = img.height;
+  for (let k = 0; k < strips; k++) {
+    const u0 = k / strips, u1 = (k + 1) / strips;
+    const x0t = tl.x + (tr.x - tl.x) * u0, y0t = tl.y + (tr.y - tl.y) * u0;
+    const x1t = tl.x + (tr.x - tl.x) * u1, y1t = tl.y + (tr.y - tl.y) * u1;
+    const x0b = bl.x + (br.x - bl.x) * u0, y0b = bl.y + (br.y - bl.y) * u0;
+    const sw = Math.max(.5, (u1 - u0) * iw);
+    const exx = (x1t - x0t) / sw, exy = (y1t - y0t) / sw;
+    const eyx = (x0b - x0t) / ih, eyy = (y0b - y0t) / ih;
+    ctx.save();
+    ctx.transform(exx, exy, eyx, eyy, x0t, y0t);
+    ctx.drawImage(img, u0 * iw, 0, sw, ih, 0, 0, sw, ih);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 /* ---------- 鎏金星环场景 ---------- */
 const AstroScene = {
   build() {
@@ -4253,6 +4421,7 @@ const AstroScene = {
     const cy = land ? H * .51 : H * .66;
     ASTRO.key = key; ASTRO.land = land; ASTRO.R = R; ASTRO.cx = cx; ASTRO.cy = cy;
     ASTRO.camD = R * 4.6;
+    ASTRO.photoBase = m3Mul(m3RotZ(.10), m3Mul(m3RotY(-.14), m3RotX(1.06)));
     ASTRO.S = Math.ceil(R * 2.7); ASTRO.tiltS = Math.ceil(R * 2.6);
     ensureExtraSprites();
     preloadAstroPhotos();
@@ -4407,10 +4576,9 @@ const AstroScene = {
       ctx.fillRect(cx - R * 1.7, cy - R * 1.7, R * 3.4, R * 3.4);
       ctx.restore();
 
-      // 终章后层：照片在星环后面，星星与光珠从前方旋转
-      this.drawPhotoRing(now, finalTime, t);
-
-      astroDrawSystem(G, t, alpha, grow);
+      // 3D 环绕胶片：后侧卡片 → 星环后层 → 中央 2027 → 星环前层 → 前侧卡片
+      this.drawPhotoRing(now, finalTime, t, 'back');
+      astroDrawSystem(G, t, alpha, grow, 'back');
 
       // 中央 2027 粒子字
       if (ASTRO.year && ra > .02) {
@@ -4424,6 +4592,8 @@ const AstroScene = {
         ctx.drawImage(ASTRO.year.c, -ys / 2, -ys / 2, ys, ys);
         ctx.restore();
       }
+      astroDrawSystem(G, t, alpha, grow, 'front');
+      this.drawPhotoRing(now, finalTime, t, 'front');
     }
 
     // 星光拼字粒子（由本场景统一绘制）
@@ -4534,50 +4704,81 @@ const AstroScene = {
     StarText.draw(now);
     ctx.restore();
   },
-  drawPhotoRing(now, finalTime, t) {
+  drawPhotoRing(now, finalTime, t, side) {
     const mainA = smoothstep(.06, .55, ASTRO.ringAlpha);
     if (mainA < .01) return;
     if (!ASTRO.photoImgs) preloadAstroPhotos();
     bakeAstroPhotoCards();
-    const cards = ASTRO.photoCards;
-    if (!cards || !cards.length) return;
-    const land = ASTRO.land, R = ASTRO.R, cx = ASTRO.cx, cy = ASTRO.cy;
+    const cards = ASTRO.photoCards, backs = ASTRO.photoBacks;
+    if (!cards || !cards.length || !ASTRO._G) return;
+    const land = ASTRO.land, R = ASTRO.R, cx = ASTRO.cx, cy = ASTRO.cy, camD = ASTRO.camD;
     const n = cards.length;
-    const rx = R * 1.02, ry = R * .64;
+    const rad = R * (land ? 1.15 : 1.19);
     const mw = ASTRO.cardW, mh = ASTRO.cardH;
-    const rf = [1.0, .94, 1.03, .95, 1.0, .95, 1.03, .94, 1.0];
-    const tilts = [-6, 4, -3, 5, -2, 4, -4, 5, -6];
-    const sway = Math.sin(t * .16) * .038;
-    const glow = extraGlow('#ffd49a');
-    ctx.save();
-    ctx.globalCompositeOperation = 'source-over';
+    const base = ASTRO.photoBase || (ASTRO.photoBase = m3Mul(m3RotZ(.10), m3Mul(m3RotY(-.14), m3RotX(1.06))));
+    const M = m3Mul(ASTRO._G, base);
+    const ux = M[2], uy = M[5], uz = M[8];
+    const items = [];
     for (let i = 0; i < n; i++) {
       const c = cards[i];
       if (!c) continue;
-      // 照片在终章后半段才从星环后浮现，作为最后一层回忆
-      const rev = smoothstep(1.05 + i * .09, 2.25 + i * .09, finalTime);
+      const rev = smoothstep(1.05 + i * .085, 2.2 + i * .085, finalTime);
       if (rev <= .003) continue;
-      const spread = n > 1 ? i / (n - 1) : .5;
-      const ang = (22 + spread * 136) * Math.PI / 180
-        + Math.sin(t * .55 + i * .9) * .016 + sway;
-      const rfv = rf[i % rf.length];
-      const x = cx + Math.cos(ang) * rx * rfv;
-      const y = cy + Math.sin(ang) * ry * rfv + Math.sin(t * .82 + i * 1.2) * 2.2;
-      const tilt = (tilts[i % tilts.length] || 0) + Math.sin(t * .5 + i * 1.1) * 1.5;
-      const alpha = .94 * mainA * rev;
+      const a = Math.PI * .5 + i * TAU / n + t * .17 + Math.sin(t * .24 + i * .8) * .02;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const lx = ca * rad, ly = sa * rad;
+      const cwx = M[0] * lx + M[1] * ly;
+      const cwy = M[3] * lx + M[4] * ly;
+      const cwz = M[6] * lx + M[7] * ly;
+      // 外法线分量：>0 表示正面朝向镜头，<0 表示背面朝向镜头
+      const nz = M[6] * ca + M[7] * sa;
+      const facing = nz > 0;
+      if (side === 'back' && facing) continue;
+      if (side === 'front' && !facing) continue;
+      if (side !== 'back' && side !== 'front') continue;
+      if (Math.abs(nz) < .035) continue;
+      const tx = M[0] * (-sa) + M[1] * ca;
+      const ty = M[3] * (-sa) + M[4] * ca;
+      const tz = M[6] * (-sa) + M[7] * ca;
+      const dir = facing ? -1 : 1;
+      const cs = .84 + .16 * rev;
+      const hw = mw * .5 * cs, hh = mh * .5 * cs;
+      const rx = tx * dir * hw, ry = ty * dir * hw, rz = tz * dir * hw;
+      const uxx = ux * hh, uyy = uy * hh, uzz = uz * hh;
+      const wx0 = cwx - rx, wy0 = cwy - ry, wz0 = cwz - rz;
+      const wx1 = cwx + rx, wy1 = cwy + ry, wz1 = cwz + rz;
+      const proj = (wx, wy, wz) => {
+        const s = camD / (camD - wz);
+        return { x: cx + wx * s, y: cy + wy * s };
+      };
+      const quad = {
+        tl: proj(wx0 - uxx, wy0 - uyy, wz0 - uzz),
+        tr: proj(wx1 - uxx, wy1 - uyy, wz1 - uzz),
+        br: proj(wx1 + uxx, wy1 + uyy, wz1 + uzz),
+        bl: proj(wx0 + uxx, wy0 + uyy, wz0 + uzz)
+      };
+      items.push({ i, rev, cwz, facing, quad, img: facing ? c : (backs && backs[i]) });
+    }
+    if (!items.length) return;
+    items.sort((p, q) => p.cwz - q.cwz);
+    const depMax = rad * 1.02;
+    const glow = extraGlow('#ffd49a');
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    for (const it of items) {
+      const dep = clamp((it.cwz + depMax) / (2 * depMax), 0, 1);
+      const alpha = .97 * mainA * it.rev * (it.facing ? (.80 + .20 * dep) : (.62 + .16 * dep));
+      if (alpha <= .004) continue;
+      const q = it.quad;
+      const gx = (q.tl.x + q.tr.x + q.br.x + q.bl.x) * .25;
+      const gy = (q.tl.y + q.tr.y + q.br.y + q.bl.y) * .25;
+      const gw = Math.hypot(q.tr.x - q.tl.x, q.tr.y - q.tl.y) * 1.8 + 26;
       ctx.globalCompositeOperation = 'lighter';
-      const gs = mw * 2.7;
-      ctx.globalAlpha = alpha * .15;
-      ctx.drawImage(glow, x - gs / 2, y - gs / 2, gs, gs);
+      ctx.globalAlpha = alpha * .11;
+      ctx.drawImage(glow, gx - gw / 2, gy - gw / 2, gw, gw);
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = alpha;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(tilt * Math.PI / 180);
-      const scale = .82 + .18 * rev;
-      ctx.scale(scale, scale);
-      ctx.drawImage(c, -mw / 2, -mh / 2, mw, mh);
-      ctx.restore();
+      drawAstroProjectedPhoto(it.img, q, 12);
     }
     ctx.restore();
     ctx.globalAlpha = 1;
@@ -4678,7 +4879,7 @@ const FilmWall = {
       const card = document.createElement('div');
       card.className = 'reel-card';
       card.dataset.index = String(i);
-      card.style.transition = 'transform .16s ease-out, opacity .35s ease, filter .35s ease, border-color .3s ease, box-shadow .3s ease';
+      card.style.transition = 'opacity .35s ease, filter .35s ease, border-color .3s ease, box-shadow .3s ease';
       card.innerHTML =
         '<div class="reel-perf"></div>' +
         '<div class="reel-topline"><span>HXL · 2027 REEL</span><span>FRAME ' + String(i + 1).padStart(2, '0') + '</span></div>' +
@@ -4710,7 +4911,16 @@ const FilmWall = {
     this.cw = cw;
     this.R = cw * 1.05;
     this.persp = cw * 3.2;
-    if (EX.reelStage) EX.reelStage.style.setProperty('--reel-w', cw + 'px');
+    // 真 3D 环：透视放大后让正中的卡片仍显示为 cw 像素宽
+    this.factor = (this.persp - this.R) / this.persp;
+    const baseW = Math.max(40, cw * this.factor);
+    this.baseW = baseW;
+    if (EX.reelStage) {
+      EX.reelStage.style.setProperty('--reel-w', baseW.toFixed(2) + 'px');
+      EX.reelStage.style.perspective = this.persp.toFixed(1) + 'px';
+      EX.reelStage.style.perspectiveOrigin = '50% 46%';
+    }
+    if (EX.reelTrack) EX.reelTrack.style.transformStyle = 'preserve-3d';
     if (EX.reelZoom) {
       const zw = Math.round(land ? clamp(Math.min(W * .30, H * .62), 200, 460) : clamp(Math.min(W * .64, H * .33), 160, 330));
       EX.reelZoom.style.setProperty('--zoom-w', zw + 'px');
@@ -4727,23 +4937,25 @@ const FilmWall = {
       // 逐帧缓动；dt 不直接参与，保持柔和跟随
       this.rot += (this.targetRot - this.rot) * .14;
     }
-    const R = this.R, persp = this.persp, step = this.step;
+    const R = this.R, step = this.step;
+    const idle = Math.sin(performance.now() * .00055) * .028;
     for (let i = 0; i < this.cards.length; i++) {
       const card = this.cards[i];
-      let ang = i * step + this.rot;
+      let ang = i * step + this.rot + idle;
       // 规范化到 [-PI, PI]
       ang = ((ang + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
-      const z = Math.cos(ang) * R;
-      const x = Math.sin(ang) * R * 1.3;
-      const scale = (persp - R) / (persp - z);
-      const opacity = clamp(.16 + .84 * ((z + R) / (2 * R)), 0, 1);
+      const facing = Math.cos(ang);
+      const z = facing * R;
       const isActive = i === this.idx;
       card.classList.toggle('is-active', isActive);
-      card.style.visibility = 'visible';
-      card.style.opacity = isActive ? '1' : String(opacity);
-      card.style.filter = isActive ? 'none' : `brightness(${(.45 + .45 * opacity).toFixed(2)}) saturate(${(.8 + .2 * opacity).toFixed(2)})`;
+      const vis = facing > .04;
+      card.style.visibility = vis ? 'visible' : 'hidden';
+      card.style.pointerEvents = facing > .35 ? 'auto' : 'none';
+      const opacity = facing > .35 ? (isActive ? 1 : .62 + .30 * facing) : 0;
+      card.style.opacity = String(opacity);
+      card.style.filter = isActive ? 'none' : `brightness(${(.52 + .45 * Math.max(0, facing)).toFixed(2)}) saturate(${(.78 + .22 * Math.max(0, facing)).toFixed(2)})`;
       card.style.zIndex = String(Math.round(100 + z));
-      card.style.transform = `translate(-50%, -50%) translate(${x.toFixed(2)}px, ${(Math.abs(x) * .015).toFixed(2)}px) scale(${scale.toFixed(3)})`;
+      card.style.transform = `translate(-50%, -50%) rotateY(${ang.toFixed(4)}rad) translateZ(${R.toFixed(2)}px)`;
     }
   },
 
