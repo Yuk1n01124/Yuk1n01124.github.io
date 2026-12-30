@@ -83,6 +83,34 @@ button:focus-visible { outline: 2px solid rgba(255, 222, 176, .9); outline-offse
 }
 .env-wrap { --env-w: min(38cqw, 60cqh, 480px); width: var(--env-w); position: relative; z-index: 1; }
 .portrait .env-wrap { --env-w: min(76cqw, 340px); }
+.env-to {
+  position: absolute; left: 50%; bottom: calc(100% + clamp(9px, 2.4cqh, 20px));
+  transform: translateX(-50%); margin: 0; z-index: 2; pointer-events: none; user-select: none;
+  display: flex; align-items: center; gap: .42em; white-space: nowrap;
+  padding: .28em 1.2em .34em;
+  font-size: clamp(17px, min(3.7cqh, 3.4cqw), 28px);
+  color: #ffebd6; letter-spacing: .14em;
+  text-shadow: 0 0 18px rgba(255, 132, 186, .55), 0 1px 2px rgba(0, 0, 0, .5);
+  transition: opacity .35s ease, transform .45s ease;
+}
+.portrait .env-to {
+  bottom: calc(100% + clamp(10px, 2.2cqh, 20px));
+  font-size: clamp(18px, min(4.4cqw, 3.3cqh), 27px);
+}
+.env-to::before, .env-to::after {
+  content: ''; flex: none; width: clamp(14px, 2.6cqw, 34px); height: 1px;
+  background: linear-gradient(90deg, rgba(255, 213, 170, 0), rgba(255, 213, 170, .82));
+}
+.env-to::after { transform: scaleX(-1); }
+.env-to-pre {
+  font-family: 'Cormorant Garamond', 'Times New Roman', serif; font-style: italic; font-weight: 600;
+  font-size: 1.32em; line-height: 1; letter-spacing: 0; padding-right: .06em;
+  color: #ffd5a6; text-shadow: 0 0 14px rgba(255, 150, 190, .72), 0 1px 1px rgba(0, 0, 0, .45);
+}
+.env-to-name {
+  font-family: 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif; font-weight: 600;
+  font-size: 1em; line-height: 1.25; letter-spacing: .18em; text-indent: .18em;
+}
 .env-float { width: 100%; perspective: 1100px; animation: envFloat 6s ease-in-out infinite; will-change: transform; }
 .envelope {
   position: relative; display: block; width: 100%; aspect-ratio: 560 / 400;
@@ -234,6 +262,7 @@ button:focus-visible { outline: 2px solid rgba(255, 222, 176, .9); outline-offse
 .intro-layer.opening .env-letter { transform: translateY(-46%); }
 .intro-layer.opening .env-aura { opacity: 1; transform: scale(1.18); }
 .intro-layer.opening .spark { animation: none; opacity: .95; }
+.intro-layer.opening .env-to { opacity: 0; transform: translateX(-50%) translateY(-7px); }
 .intro-layer.leaving {
   opacity: 0; visibility: visible; pointer-events: none;
   transition: opacity .55s ease .06s, visibility 0s linear .62s;
@@ -1053,6 +1082,9 @@ button:focus-visible { outline: 2px solid rgba(255, 222, 176, .9); outline-offse
       <span class="rule"></span>
     </div>
     <div class="env-wrap">
+      <p class="env-to" aria-label="To 胡欣蕾">
+        <span class="env-to-pre" aria-hidden="true">To</span><span class="env-to-name" aria-hidden="true">胡欣蕾</span>
+      </p>
       <div class="env-float">
         <button class="envelope" id="envelope" type="button" aria-label="轻触信封 收下新年祝福">
           <span class="env-aura" aria-hidden="true"></span>
