@@ -87,10 +87,12 @@ button:focus-visible { outline: 2px solid rgba(255, 222, 176, .9); outline-offse
   position: absolute; left: 50%; bottom: calc(100% + clamp(9px, 2.4cqh, 20px));
   transform: translateX(-50%); margin: 0; z-index: 2; pointer-events: none; user-select: none;
   display: flex; align-items: center; gap: .42em; white-space: nowrap;
-  padding: .28em 1.2em .34em;
+  padding: .28em 1.7em .34em;
+  border-radius: 999px;
+  background: radial-gradient(ellipse 78% 125% at 50% 50%, rgba(6, 1, 10, .60) 0%, rgba(6, 1, 10, .34) 48%, rgba(6, 1, 10, 0) 78%);
   font-size: clamp(17px, min(3.7cqh, 3.4cqw), 28px);
   color: #ffebd6; letter-spacing: .14em;
-  text-shadow: 0 0 18px rgba(255, 132, 186, .55), 0 1px 2px rgba(0, 0, 0, .5);
+  text-shadow: 0 2px 12px rgba(4, 1, 8, .88), 0 0 28px rgba(4, 1, 8, .62), 0 0 20px rgba(255, 132, 186, .38);
   transition: opacity .35s ease, transform .45s ease;
 }
 .portrait .env-to {
@@ -105,7 +107,7 @@ button:focus-visible { outline: 2px solid rgba(255, 222, 176, .9); outline-offse
 .env-to-pre {
   font-family: 'Cormorant Garamond', 'Times New Roman', serif; font-style: italic; font-weight: 600;
   font-size: 1.32em; line-height: 1; letter-spacing: 0; padding-right: .06em;
-  color: #ffd5a6; text-shadow: 0 0 14px rgba(255, 150, 190, .72), 0 1px 1px rgba(0, 0, 0, .45);
+  color: #ffd5a6; text-shadow: 0 2px 12px rgba(4, 1, 8, .9), 0 0 24px rgba(4, 1, 8, .55), 0 0 18px rgba(255, 150, 190, .5);
 }
 .env-to-name {
   font-family: 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', serif; font-weight: 600;
@@ -1055,6 +1057,40 @@ button:focus-visible { outline: 2px solid rgba(255, 222, 176, .9); outline-offse
 .final-bg-video.on { opacity: .92; }
 @media (prefers-reduced-motion: reduce) {
   .final-bg-video { transition: none; }
+}
+
+/* ---------- 开篇背景视频（用户提供的粉色灵树水镜） ---------- */
+.intro-bg-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 47%;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  background: #120510;
+  filter: saturate(1.14) brightness(.9) contrast(1.04);
+  transition: opacity .7s ease;
+  transform: translateZ(0);
+}
+.portrait .intro-bg-video { object-position: center 44%; }
+.intro-bg-video.on { opacity: 1; }
+.intro-bg-shade {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .7s ease;
+  background:
+    radial-gradient(ellipse 62% 40% at 50% 46%, rgba(8, 2, 14, .15) 0%, rgba(8, 2, 14, .08) 48%, rgba(8, 2, 14, 0) 74%),
+    linear-gradient(180deg, rgba(7, 2, 12, .88) 0%, rgba(7, 2, 12, .62) 10%, rgba(7, 2, 12, .40) 20%, rgba(7, 2, 12, .18) 32%, rgba(7, 2, 12, .04) 45%, rgba(7, 2, 12, .05) 60%, rgba(7, 2, 12, .22) 74%, rgba(7, 2, 12, .54) 88%, rgba(5, 1, 9, .80) 100%);
+}
+.intro-bg-shade.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .intro-bg-video, .intro-bg-shade { transition: none; }
 }
 </style>
 </head>
@@ -6200,6 +6236,101 @@ const replayBtn = document.getElementById('replayBtn');
 const flashEl = document.getElementById('flash');
 const musicBtn = document.getElementById('musicBtn');
 
+/* ---------- 开篇背景视频：用户提供的粉色灵树水镜，循环静音；加载失败自动回退星点背景 ---------- */
+const INTROBG_SRC = { land: './introbg_land.mp4?v=4', port: './introbg_port.mp4?v=4' };
+const introBg = document.createElement('video');
+introBg.className = 'intro-bg-video';
+introBg.muted = true;
+introBg.defaultMuted = true;
+introBg.loop = true;
+introBg.playsInline = true;
+introBg.preload = 'auto';
+introBg.autoplay = true;
+introBg.setAttribute('muted', '');
+introBg.setAttribute('playsinline', '');
+introBg.setAttribute('webkit-playsinline', '');
+introBg.setAttribute('autoplay', '');
+introBg.setAttribute('aria-hidden', 'true');
+introBg.setAttribute('disablepictureinpicture', '');
+const introShade = document.createElement('div');
+introShade.className = 'intro-bg-shade';
+introShade.setAttribute('aria-hidden', 'true');
+const introHost = document.getElementById('app');
+if (introHost) {
+  const first = introHost.firstChild;
+  introHost.insertBefore(introShade, first);
+  introHost.insertBefore(introBg, introShade);
+}
+
+let introBgMode = '';
+let introBgFailed = false;
+let introBgPlayError = '';
+
+function applyIntroBgMode(mode) {
+  if (introBgFailed) return;
+  const src = INTROBG_SRC[mode];
+  if (!src) { introBgFailed = true; return; }
+  introBgMode = mode;
+  introBg.src = src;
+}
+
+function ensureIntroBg() {
+  if (introBgFailed) return;
+  const mode = LAYOUT.landscape ? 'land' : 'port';
+  if (introBgMode !== mode) applyIntroBgMode(mode);
+  if (introBg.readyState === 0) {
+    try { introBg.load(); } catch (err) { /* ignore */ }
+  }
+}
+
+function showIntroBg() {
+  introBg.classList.add('on');
+  introShade.classList.add('on');
+}
+
+function tryIntroBgPlay() {
+  if (ST.stage !== 'intro' || introBgFailed) return;
+  showIntroBg();
+  const p = introBg.play();
+  if (p && p.catch) p.catch(err => {
+    introBgPlayError = err ? (err.name + ': ' + err.message) : 'play failed';
+    if (err && err.name === 'NotSupportedError') introBgFailed = true;
+  });
+}
+
+function startIntroBg() {
+  if (introBgFailed) return;
+  ensureIntroBg();
+  try { introBg.currentTime = 0; } catch (err) { /* ignore */ }
+  if (introBg.readyState >= 2) showIntroBg();
+  tryIntroBgPlay();
+  setTimeout(tryIntroBgPlay, 120);
+  setTimeout(tryIntroBgPlay, 360);
+}
+
+function stopIntroBg() {
+  introBg.classList.remove('on');
+  introShade.classList.remove('on');
+  try { introBg.pause(); } catch (err) { /* ignore */ }
+}
+
+function introBgActive() {
+  return ST.stage === 'intro' && !introBgFailed && introBg.readyState >= 2 && introBg.videoWidth > 0;
+}
+
+introBg.addEventListener('error', () => { introBgFailed = true; stopIntroBg(); });
+introBg.addEventListener('loadeddata', () => {
+  if (ST.stage === 'intro' && !introBgFailed) { showIntroBg(); tryIntroBgPlay(); }
+});
+introBg.addEventListener('canplay', () => {
+  if (ST.stage === 'intro' && !introBgFailed) tryIntroBgPlay();
+});
+introBg.addEventListener('contextmenu', (e) => e.preventDefault());
+// 某些手机浏览器会延迟静音自动播放：用户第一次触碰时再补一次 play()
+document.addEventListener('pointerdown', () => {
+  if (ST.stage === 'intro' && !introBgFailed && introBg.paused) tryIntroBgPlay();
+}, { passive: true });
+
 /* ---------- 终章背景视频：用户提供的流光星海，循环静音；加载失败自动回退星环自带背景 ---------- */
 const FINALBG_SRC = { land: './finalbg_land.mp4?v=4', port: './finalbg_port.mp4?v=4' };
 const finalBg = document.createElement('video');
@@ -6435,6 +6566,7 @@ function setStage(s) {
   ST.stage = s;
   if (appEl) appEl.dataset.stage = s;
   document.documentElement.dataset.stage = s;
+  if (s !== 'intro') stopIntroBg();
   if (finalBg) finalBg.classList.toggle('on', s === 'final');
 }
 
@@ -6480,6 +6612,7 @@ function resetToIntro(now = performance.now(), silent = false) {
   ST.finalTime = 0;
   ST.replayReady = false;
   ST.lastNum = 5;
+  stopIntroBg();
   stopFinalBg();
   try { if (finalBg.readyState >= 1) finalBg.currentTime = 0; } catch (err) { /* ignore */ }
   finalLayer.classList.remove('show');
@@ -6497,6 +6630,7 @@ function resetToIntro(now = performance.now(), silent = false) {
   setCount(5, false);
   if (!silent) flashOverlay(.4, 650);
   setStage('intro');
+  startIntroBg();
 }
 
 function startIntro() {
@@ -6786,6 +6920,10 @@ function layoutChanged() {
   COS.rimKey = '';
   if (ST.stage === 'cosmos' || ST.stage === 'final') primeFinalBg();
   else ensureFinalBg();
+  if (ST.stage === 'intro') {
+    if (!introBgFailed && (LAYOUT.landscape ? 'land' : 'port') !== introBgMode) stopIntroBg();
+    ensureIntroBg();
+  }
   if (PETALS.on) initPetals(40);
   relayoutExtras();
 }
@@ -6896,6 +7034,7 @@ function jump(stage, tSec = 0) {
   ST.introStarted = false;
   ST.introAt = 0;
   ST.replayReady = false;
+  stopIntroBg();
   stopFinalBg();
 
   if (!stage || stage === 'intro') {
@@ -6966,6 +7105,7 @@ function init() {
   buildAmbientModels();
   handleResize();
   ensureFinalBg();
+  ensureIntroBg();
   bindEvents();
   armBgmUnlock();
   warmBgmSource();
@@ -6982,6 +7122,11 @@ function init() {
     get videoFailed() { return finalBgFailed; },
     get videoActive() { return finalBgActive(); },
     get videoError() { return finalBgPlayError; },
+    get introVideo() { return introBg; },
+    get introVideoFailed() { return introBgFailed; },
+    get introVideoActive() { return introBgActive(); },
+    get introVideoError() { return introBgPlayError; },
+    get introVideoMode() { return introBgMode; },
     get glInfo() {
       return {
         ready: !!(GLX.ready && !GLX.failed),
